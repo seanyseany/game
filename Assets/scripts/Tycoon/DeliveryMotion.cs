@@ -7,9 +7,14 @@ namespace Tycoon
     public sealed class DeliveryMotion : MonoBehaviour
     {
         private enum Motion { None, ResourceShake, ReceiptEntrance, BoxWobble, InsufficientEnergy, FullBoxShake, BackgroundEntrance }
+        private const float BlockedPackShakeDuration = 0.1f;
+        private const float BlockedPackRedIntensity = 0.3f;
         private Motion motion;
         private float elapsed;
         private float duration;
+        private float blockedPackShakeRemaining;
+        private SpriteRenderer blockedPackRenderer;
+        private Color blockedPackOriginalColor;
         private Vector3 restPosition;
         private Quaternion restRotation;
         private Vector3 localCenter;
@@ -23,6 +28,25 @@ namespace Tycoon
         public static void SlideBackgroundUp(Transform target) { Begin(target, Motion.BackgroundEntrance, 1f); }
         public static void WobbleBox(Transform target) { Begin(target, Motion.BoxWobble, 0.35f); }
         public static void ShakeFullBox(Transform target) { Begin(target, Motion.FullBoxShake, 0.7f); }
+
+        public static void ShakeBlockedPack(Transform target)
+        {
+            if (target == null) return;
+            ShakeFullBox(target);
+            DeliveryMotion effect = target.GetComponent<DeliveryMotion>();
+            if (effect.blockedPackShakeRemaining <= 0f)
+            {
+                SpriteRenderer renderer = target.GetComponentInChildren<SpriteRenderer>();
+                if (renderer != null)
+                {
+                    Color original = renderer.color;
+                    effect.blockedPackRenderer = renderer;
+                    effect.blockedPackOriginalColor = original;
+                    renderer.color = Color.Lerp(original, new Color(1f, 0f, 0f, original.a), BlockedPackRedIntensity);
+                }
+            }
+            effect.blockedPackShakeRemaining = BlockedPackShakeDuration;
+        }
 
         public static void StopFullBoxShake(Transform target)
         {
@@ -66,7 +90,13 @@ namespace Tycoon
         private void Advance(float deltaSeconds)
         {
             if (!IsPlaying) return;
-            elapsed += Mathf.Max(0f, deltaSeconds);
+            float delta = Mathf.Max(0f, deltaSeconds);
+            elapsed += delta;
+            if (blockedPackShakeRemaining > 0f)
+            {
+                blockedPackShakeRemaining -= delta;
+                if (blockedPackShakeRemaining <= 0f) StopBlockedPackShake();
+            }
             if (motion == Motion.FullBoxShake) elapsed = Mathf.Repeat(elapsed, duration);
             else if (elapsed >= duration) { Stop(); return; }
             Apply(elapsed / duration);
@@ -77,7 +107,13 @@ namespace Tycoon
             if (motion == Motion.FullBoxShake)
             {
                 float amplitude = transform is RectTransform ? 6f : 0.1f;
-                transform.localPosition = restPosition + Vector3.right * (Mathf.Sin(progress * Mathf.PI * 2f) * amplitude);
+                float offset = Mathf.Sin(progress * Mathf.PI * 2f) * amplitude;
+                if (blockedPackShakeRemaining > 0f)
+                {
+                    float shakeProgress = 1f - blockedPackShakeRemaining / BlockedPackShakeDuration;
+                    offset += Mathf.Sin(shakeProgress * Mathf.PI * 4f) * amplitude * 1.2f;
+                }
+                transform.localPosition = restPosition + Vector3.right * offset;
                 return;
             }
             if (motion == Motion.InsufficientEnergy)
@@ -109,7 +145,15 @@ namespace Tycoon
             if (!IsPlaying) return;
             transform.localPosition = restPosition;
             transform.localRotation = restRotation;
+            StopBlockedPackShake();
             motion = Motion.None;
+        }
+
+        private void StopBlockedPackShake()
+        {
+            blockedPackShakeRemaining = 0f;
+            if (blockedPackRenderer != null) blockedPackRenderer.color = blockedPackOriginalColor;
+            blockedPackRenderer = null;
         }
 
         private void OnDisable() { Stop(); }

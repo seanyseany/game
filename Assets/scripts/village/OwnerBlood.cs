@@ -21,6 +21,7 @@ public class OwnerBlood : MonoBehaviour
 
     private Building building;
     private Coroutine behaviourRoutine;
+    private Coroutine itemReceiveRoutine;
     private CustomerBlood servingCustomer;
     private bool facingRight = true;
     private bool dragLocked;
@@ -57,11 +58,7 @@ public class OwnerBlood : MonoBehaviour
 
     private void OnDisable()
     {
-        if (behaviourRoutine != null)
-        {
-            StopCoroutine(behaviourRoutine);
-            behaviourRoutine = null;
-        }
+        StopBehaviourRoutines();
     }
 
     public void ServeCustomer(CustomerBlood customer)
@@ -69,9 +66,7 @@ public class OwnerBlood : MonoBehaviour
         if (customer == null || building == null || dragLocked)
             return;
 
-        if (behaviourRoutine != null)
-            StopCoroutine(behaviourRoutine);
-
+        StopBehaviourRoutines();
         behaviourRoutine = StartCoroutine(ServeRoutine(customer));
     }
 
@@ -81,16 +76,25 @@ public class OwnerBlood : MonoBehaviour
         servingActive = false;
         atServicePoint = false;
 
+        StopBehaviourRoutines();
+        ApplyVisualState(VisualState.Walking);
+
+        if (resumePatrol && isActiveAndEnabled && !dragLocked)
+            behaviourRoutine = StartCoroutine(PatrolLoop());
+    }
+
+    private void StopBehaviourRoutines()
+    {
+        if (itemReceiveRoutine != null)
+        {
+            StopCoroutine(itemReceiveRoutine);
+            itemReceiveRoutine = null;
+        }
         if (behaviourRoutine != null)
         {
             StopCoroutine(behaviourRoutine);
             behaviourRoutine = null;
         }
-
-        ApplyVisualState(VisualState.Walking);
-
-        if (resumePatrol && isActiveAndEnabled && !dragLocked)
-            behaviourRoutine = StartCoroutine(PatrolLoop());
     }
 
     private IEnumerator PatrolLoop()
@@ -153,15 +157,16 @@ public class OwnerBlood : MonoBehaviour
             if (customerReceiveStartDelay > 0f)
                 yield return new WaitForSeconds(customerReceiveStartDelay);
 
-            Coroutine receiveRoutine = StartCoroutine(
-                customer.ReceivePurchasedItemRoutine(building.ItemPrefab, () => ApplyVisualState(VisualState.Walking)));
+            itemReceiveRoutine = StartCoroutine(
+                customer.ReceivePurchasedItemRoutine(building.ItemPrefab, () => ApplyVisualState(VisualState.Walking), building));
 
             float remainingUntilPackage = packageStartDelay - customerReceiveStartDelay;
             if (remainingUntilPackage > 0f)
                 yield return new WaitForSeconds(remainingUntilPackage);
 
             ApplyVisualState(VisualState.Package);
-            yield return receiveRoutine;
+            yield return itemReceiveRoutine;
+            itemReceiveRoutine = null;
         }
         else
         {
@@ -176,11 +181,9 @@ public class OwnerBlood : MonoBehaviour
 
             yield return customer.ReceivePurchasedItemRoutine(
                 building.ItemPrefab,
-                () => ApplyVisualState(VisualState.Walking));
+                () => ApplyVisualState(VisualState.Walking),
+                building);
         }
-
-        if (building != null)
-            building.AwardTradeVillageScore(customer);
 
         CancelCurrentService(true);
     }
@@ -344,9 +347,7 @@ public class OwnerBlood : MonoBehaviour
         if (!isActiveAndEnabled)
             return;
 
-        if (behaviourRoutine != null)
-            StopCoroutine(behaviourRoutine);
-
+        StopBehaviourRoutines();
         behaviourRoutine = StartCoroutine(PatrolLoop());
     }
 

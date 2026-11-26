@@ -29,6 +29,151 @@ public sealed class BossTrainHitFeedbackTests
     }
 
     [UnityTest]
+    public IEnumerator TrainKeepsBothMachineGunPartsDeployedUntilEveryObstacleWaveClears()
+    {
+        GameData data = new GameObject("Machine gun phase data").AddComponent<GameData>();
+        data.enabled = false;
+        var pool = new GameObject("Machine gun test pool").AddComponent<ObjectPool>();
+        const string poolTag = "Machine gun test obstacle";
+        var obstaclePrefab = new GameObject(poolTag);
+        obstaclePrefab.SetActive(false);
+        pool.RegisterPool(poolTag, obstaclePrefab, 1);
+
+        Train prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Arcade/TRAIN.prefab").GetComponent<Train>();
+        GameObject effectPrefab = prefab.machineGunPrefab.fireEffect;
+        bool effectPrefabActive = effectPrefab.activeSelf;
+        Train train = Object.Instantiate(prefab);
+        train.bodyShiftDuration = 0f;
+        train.playerGateOpenLeadTime = 0f;
+        train.playerExitGateOpenDelay = 0f;
+        Transform body = train.transform.Find("body");
+        body.GetComponent<trainbody>().enabled = false;
+        Transform mountedGun = body.Find("gateMachineGun");
+        Assert.IsNotNull(mountedGun);
+        MachineGun gun = mountedGun.GetComponent<MachineGun>();
+        Transform extraBody = train.transform.Find("MachineGunExtraBody");
+        Assert.IsNotNull(extraBody);
+        Assert.AreSame(extraBody.gameObject, train.machineGunExtraBodyPrefab);
+        Assert.IsNull(body.Find("MachineGunExtraBody"));
+        Assert.IsNull(mountedGun.Find("MachineGunExtraBody"));
+        Assert.IsTrue(mountedGun.gameObject.activeInHierarchy);
+        CollectionAssert.AreEqual(new[] { gun }, train.GetComponentsInChildren<MachineGun>(true));
+        Assert.AreEqual(effectPrefabActive, effectPrefab.activeSelf);
+        Assert.IsFalse(mountedGun.Find(effectPrefab.name).gameObject.activeSelf);
+        Assert.That(Vector2.Distance(train.startLocalPos, extraBody.localPosition), Is.LessThan(0.001f));
+
+        var stage = new GameObject("Machine gun stage", typeof(PhaseLayoutSnapshot));
+        var obstacleSource = new GameObject("Machine gun obstacle settings").AddComponent<MachineGunObstacle>();
+        obstacleSource.transform.SetParent(stage.transform, false);
+        obstacleSource.machineGunSpawnWorldPositions = new[] { new Vector3(12f, 1f, 0f) };
+        obstacleSource.machineGunSpawnStartDelay = 0.05f;
+        obstacleSource.machineGunSpawnInterval = 1.4f;
+        obstacleSource.machineGunSpawnEndLeadTime = 1.5f;
+        obstacleSource.machineGunObstaclePoolTags66 = new[] { poolTag };
+        var bombPrefab = new GameObject("Scheduled cholesterol bomb");
+        Set(obstacleSource, "cholesterolBombPrefab", bombPrefab);
+        Set(obstacleSource, "cholesterolBombSpawnDelays", new[] { 3.2f });
+
+        GameObject triggerPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Arcade/machinGunTrigger.prefab");
+        MachineGunTrigger trigger = Object.Instantiate(triggerPrefab, stage.transform).GetComponent<MachineGunTrigger>();
+        Collider2D gate = train.GetComponentInChildren<GateHealth>().GetComponent<Collider2D>();
+        Call(trigger, "TryHandleGateContact", gate);
+        Assert.IsTrue(data.IsMachineGunSequenceActive());
+        Assert.IsFalse(trigger.gameObject.activeSelf);
+        Object.Destroy(stage);
+
+        yield return WaitForMachineGunPhase(() =>
+        {
+            if (Vector2.Distance(train.startLocalPos, extraBody.localPosition) > 0.001f)
+            {
+                Vector3 gunPosition = train.transform.InverseTransformPoint(mountedGun.position);
+                Assert.That(Vector2.Distance(gunPosition, extraBody.localPosition), Is.LessThan(0.001f));
+            }
+            return gun.IsPlayerControlActive;
+        }, "the machine gun deployed");
+        Assert.That(Vector2.Distance(train.endLocalPos, extraBody.localPosition), Is.LessThan(0.001f));
+        Vector3 deployedPosition = extraBody.position;
+        Quaternion deployedRotation = extraBody.rotation;
+        Quaternion originalGunRotation = mountedGun.localRotation;
+        Vector3 originalBodyPosition = body.localPosition;
+        Set(gun, "currentAimAngle", gun.upperMaxAngle);
+        Call(gun, "ApplyPose");
+        body.localPosition += Vector3.up * 0.2f;
+        Assert.That(Quaternion.Angle(originalGunRotation, mountedGun.localRotation), Is.GreaterThan(1f));
+        Assert.AreEqual(deployedPosition, extraBody.position);
+        Assert.AreEqual(deployedRotation, extraBody.rotation);
+        body.localPosition = originalBodyPosition;
+
+        MachineGunLastSpawnNotifier obstacle = null;
+        yield return WaitForMachineGunPhase(() => (obstacle = Object.FindFirstObjectByType<MachineGunLastSpawnNotifier>()) != null, "the first obstacle spawned");
+        obstacle.NotifyDestroyTriggered();
+        pool.ReturnToPool(poolTag, obstacle.gameObject);
+        yield return new WaitForSeconds(1.1f);
+        Assert.IsTrue(gun.IsPlayerControlActive, "The gap between waves must keep the gun deployed.");
+        Assert.AreEqual(deployedPosition, extraBody.position);
+
+        yield return WaitForMachineGunPhase(() => (obstacle = Object.FindFirstObjectByType<MachineGunLastSpawnNotifier>()) != null, "the second obstacle spawned");
+        pool.ReturnToPool(poolTag, obstacle.gameObject);
+        yield return WaitForMachineGunPhase(() => (obstacle = Object.FindFirstObjectByType<MachineGunLastSpawnNotifier>()) != null, "the reserved bomb spawned");
+        Assert.AreEqual("Scheduled cholesterol bomb(Clone)", obstacle.gameObject.name);
+        Assert.IsTrue(gun.IsPlayerControlActive);
+        Assert.AreEqual(deployedPosition, extraBody.position);
+        yield return new WaitForSeconds(1.1f);
+        Assert.IsTrue(gun.IsPlayerControlActive, "The last obstacle must clear before the gun retracts.");
+        obstacle.gameObject.SetActive(false);
+
+        yield return WaitForMachineGunPhase(() =>
+        {
+            Vector3 gunPosition = train.transform.InverseTransformPoint(mountedGun.position);
+            Assert.That(Vector2.Distance(gunPosition, extraBody.localPosition), Is.LessThan(0.001f));
+            return !data.IsMachineGunSequenceActive();
+        }, "the machine gun sequence ended");
+        Assert.IsFalse(gun.IsPlayerControlActive);
+        Assert.That(Vector2.Distance(train.startLocalPos, extraBody.localPosition), Is.LessThan(0.001f));
+
+        train.Reinit();
+        Assert.AreSame(body, mountedGun.parent);
+        Assert.AreSame(train.transform, extraBody.parent);
+        Assert.AreEqual(1, train.GetComponentsInChildren<MachineGun>(true).Length);
+    }
+
+    [UnityTest]
+    public IEnumerator MachineGunForcedTriggerSpawnsObstaclesWithoutAStageTrigger()
+    {
+        GameData data = new GameObject("Machine gun phase data").AddComponent<GameData>();
+        data.enabled = false;
+        var pool = new GameObject("Machine gun test pool").AddComponent<ObjectPool>();
+        var obstaclePrefab = new GameObject("Default machine gun obstacle");
+        Train prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Arcade/TRAIN.prefab").GetComponent<Train>();
+        Train train = Object.Instantiate(prefab);
+        train.bodyShiftDuration = 0f;
+        train.playerGateOpenLeadTime = 0f;
+        var settings = (MachineGunObstacle)typeof(Train).GetField("defaultMachineGunObstacle", Private).GetValue(train);
+        Assert.IsNotNull(settings);
+        foreach (string poolTag in settings.machineGunObstaclePoolTags66)
+            pool.RegisterPool(poolTag, obstaclePrefab, 4);
+        foreach (string poolTag in settings.machineGunObstaclePoolTags33)
+            pool.RegisterPool(poolTag, obstaclePrefab, 4);
+
+        Assert.IsNull(MachineGunObstacle.CurrentSource);
+        Assert.IsTrue(data.TriggerMachineGun());
+        yield return WaitForMachineGunPhase(() => Object.FindFirstObjectByType<MachineGunLastSpawnNotifier>() != null, "the default obstacles spawned");
+        Assert.IsTrue(train.machineGunPrefab.IsPlayerControlActive);
+        train.Reinit();
+        Assert.IsFalse(data.IsMachineGunSequenceActive());
+    }
+
+    private static IEnumerator WaitForMachineGunPhase(System.Func<bool> condition, string description)
+    {
+        float deadline = Time.realtimeSinceStartup + 10f;
+        while (!condition())
+        {
+            Assert.Less(Time.realtimeSinceStartup, deadline, description);
+            yield return null;
+        }
+    }
+
+    [UnityTest]
     public IEnumerator RightCapDisappearsAtDeathStartWhileBossIsStillPresent()
     {
         Boss boss = new GameObject("Boss cap timing test").AddComponent<Boss>();

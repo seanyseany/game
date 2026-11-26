@@ -12,6 +12,7 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
     [Header("MachineGun")]
     public MachineGun machineGunPrefab;
     public GameObject machineGunExtraBodyPrefab;
+    [SerializeField] private MachineGunObstacle defaultMachineGunObstacle;
     public float endDuration = 5f;
     public float bodyShiftX = 1.5f;
     public float bodyShiftDuration = 1f;
@@ -75,7 +76,6 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
     {
         CaptureInitialTrainLocalPosition();
         CacheMechaLegsIfNeeded();
-        EnsureMachineGunInstance();
         Reinit();
     }
 
@@ -108,18 +108,13 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
         SetMechaLegSpeedMultiplier(1f);
         transform.localPosition = initialTrainLocalPosition;
 
+        SetMachineGunPartsPosition(startLocalPos);
         if (machineGunInstance != null)
-        {
-            machineGunInstance.transform.localPosition = ToChildLocalVector3(startLocalPos);
             machineGunInstance.ReinitMountedState();
-        }
 
         GateHealth.Instance?.SetMachineGunReturnGateLocked(false);
         GateHealth.Instance?.CloseGate();
         ResolvePlayer()?.CancelMachineGunTransfer();
-
-        if (machineGunExtraBodyInstance != null)
-            machineGunExtraBodyInstance.transform.localPosition = ToExtraBodyLocalVector3(startLocalPos);
     }
 
     public void Reinit()
@@ -141,18 +136,14 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
         SetMechaLegSpeedMultiplier(1f);
 
         EnsureMachineGunInstance();
+        EnsureMachineGunExtraBodyInstance(instantiatePrefab: false);
+        SetMachineGunPartsPosition(startLocalPos);
         if (machineGunInstance != null)
-        {
-            machineGunInstance.transform.localPosition = ToChildLocalVector3(startLocalPos);
             machineGunInstance.ReinitMountedState();
-        }
 
         GateHealth.Instance?.SetMachineGunReturnGateLocked(false);
         GateHealth.Instance?.CloseGate();
         ResolvePlayer()?.CancelMachineGunTransfer();
-
-        if (machineGunExtraBodyInstance != null)
-            machineGunExtraBodyInstance.transform.localPosition = ToExtraBodyLocalVector3(startLocalPos);
     }
 
     public void FlashOxygenLoss()
@@ -369,10 +360,14 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
 
     private IEnumerator CoRunMachineGunSequence()
     {
+        MachineGunObstacle source = MachineGunObstacle.CurrentSource;
+        if (source == null)
+            source = defaultMachineGunObstacle;
+        MachineGunObstacleRuntime.Config? spawnConfig = source != null ? source.CreateRuntimeConfig() : null;
+
         EnsureMachineGunInstance();
-        EnsureMachineGunExtraBodyInstance();
+        EnsureMachineGunExtraBodyInstance(instantiatePrefab: true);
         CacheMechaLegsIfNeeded();
-        MachineGunObstacle activeMachineGunObstacle = MachineGunObstacle.CurrentSource;
         BeginMachineGunSequence();
 
         yield return MoveTrainBodyX(machineGunBodyOffsetX, bodyShiftX, bodyShiftDuration, 1.5f);
@@ -386,7 +381,9 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
             yield return player.CoBoardMachineGun(ResolveBoardingPoint(), playerBoardingDuration);
         GateHealth.Instance?.EndOpenHold();
 
-        activeMachineGunObstacle?.BeginMachineGunSpawn();
+        MachineGunObstacleRuntime obstacleRuntime = spawnConfig.HasValue
+            ? MachineGunObstacle.StartSpawnRuntime(spawnConfig.Value)
+            : null;
 
         if (machineGunInstance != null)
         {
@@ -394,8 +391,8 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
             machineGunInstance.BeginPlayerControlImmediate();
         }
 
-        if (activeMachineGunObstacle != null)
-            yield return new WaitUntil(activeMachineGunObstacle.IsSpawnSequenceResolved);
+        if (obstacleRuntime != null)
+            yield return new WaitUntil(() => obstacleRuntime == null || obstacleRuntime.IsSpawnSequenceResolved);
 
         if (machineGunInstance != null)
             machineGunInstance.BeginDeactivation();
@@ -452,19 +449,12 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
 
         while (elapsed < safeDuration)
         {
-            Vector2 pos = Vector2.Lerp(from, to, elapsed / safeDuration);
-            if (machineGunInstance != null)
-                machineGunInstance.transform.localPosition = ToChildLocalVector3(pos);
-            if (machineGunExtraBodyInstance != null)
-                machineGunExtraBodyInstance.transform.localPosition = ToExtraBodyLocalVector3(pos);
+            SetMachineGunPartsPosition(Vector2.Lerp(from, to, elapsed / safeDuration));
             elapsed += Time.deltaTime;
             yield return null;
         }
 
-        if (machineGunInstance != null)
-            machineGunInstance.transform.localPosition = ToChildLocalVector3(to);
-        if (machineGunExtraBodyInstance != null)
-            machineGunExtraBodyInstance.transform.localPosition = ToExtraBodyLocalVector3(to);
+        SetMachineGunPartsPosition(to);
     }
 
     private void EnsureMachineGunInstance()
@@ -475,11 +465,17 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
         if (machineGunPrefab == null)
             return;
 
+        if (machineGunPrefab.transform.IsChildOf(transform))
+        {
+            machineGunInstance = machineGunPrefab;
+            return;
+        }
+
         machineGunInstance = Instantiate(machineGunPrefab, transform);
         machineGunInstance.name = machineGunPrefab.name;
     }
 
-    private void EnsureMachineGunExtraBodyInstance()
+    private void EnsureMachineGunExtraBodyInstance(bool instantiatePrefab)
     {
         if (machineGunExtraBodyInstance != null)
             return;
@@ -487,8 +483,20 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
         if (machineGunExtraBodyPrefab == null)
             return;
 
+        if (machineGunExtraBodyPrefab.transform.IsChildOf(transform))
+        {
+            machineGunExtraBodyInstance = machineGunExtraBodyPrefab;
+            if (machineGunExtraBodyInstance.transform.parent != transform)
+                machineGunExtraBodyInstance.transform.SetParent(transform, true);
+            return;
+        }
+
+        if (!instantiatePrefab)
+            return;
+
         machineGunExtraBodyInstance = Instantiate(machineGunExtraBodyPrefab, transform);
         machineGunExtraBodyInstance.name = machineGunExtraBodyPrefab.name;
+        SetPartPosition(machineGunExtraBodyInstance.transform, startLocalPos);
     }
 
     private Transform ResolveBoardingPoint()
@@ -572,21 +580,21 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
         }
     }
 
-    private Vector3 ToChildLocalVector3(Vector2 localPos)
+    private void SetMachineGunPartsPosition(Vector2 trainLocalPosition)
     {
-        float z = machineGunInstance != null
-            ? machineGunInstance.transform.localPosition.z
-            : 0f;
-
-        return new Vector3(localPos.x, localPos.y, z);
+        if (machineGunInstance != null)
+            SetPartPosition(machineGunInstance.transform, trainLocalPosition);
+        if (machineGunExtraBodyInstance != null)
+            SetPartPosition(machineGunExtraBodyInstance.transform, trainLocalPosition);
     }
 
-    private Vector3 ToExtraBodyLocalVector3(Vector2 localPos)
+    private void SetPartPosition(Transform part, Vector2 trainLocalPosition)
     {
-        float z = machineGunExtraBodyInstance != null
-            ? machineGunExtraBodyInstance.transform.localPosition.z
-            : 0f;
-
-        return new Vector3(localPos.x, localPos.y, z);
+        Vector3 localPosition = trainLocalPosition;
+        Transform parent = part.parent;
+        if (parent != transform)
+            localPosition = parent.InverseTransformPoint(transform.TransformPoint(localPosition));
+        localPosition.z = part.localPosition.z;
+        part.localPosition = localPosition;
     }
 }

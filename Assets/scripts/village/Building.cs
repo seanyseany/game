@@ -144,6 +144,7 @@ public class Building : MonoBehaviour
     public int Level => level;
     public bool IsPlaced => isPlaced;
     public bool IsWorking => isPlaced && isWorking;
+    internal int RelocationVersion { get; private set; }
     public int VillageScorePerTrade => villageScorePerTrade;
     public int RequiredVillageLevel => requiredVillageLevel > 0 ? requiredVillageLevel : VillageManagement.GetBuildingUnlockLevel(BuildingId);
     public float CurrentSalary => currentBoxStock;
@@ -381,7 +382,7 @@ public class Building : MonoBehaviour
         slot = QueueSlot.None;
         target = null;
 
-        if (customer == null || !IsPlaced || !HasPurchasableCustomerPoint() || isDragging)
+        if (customer == null || !IsAvailableForCustomerPurchases())
             return false;
 
         if (counterCustomer == customer)
@@ -449,12 +450,24 @@ public class Building : MonoBehaviour
 
     public void CompleteService(CustomerBlood customer)
     {
-        if (counterCustomer == customer)
-            counterCustomer = null;
+        if (customer == null || counterCustomer != customer || !customer.HasReceivedPurchaseFrom(this))
+            return;
 
-        ConsumeSalaryForCustomer();
+        counterCustomer = null;
         serviceRunning = false;
+        SettleTrade(customer);
         PromoteQueue();
+    }
+
+    internal bool IsServingCustomer(CustomerBlood customer)
+    {
+        return customer != null && counterCustomer == customer && serviceRunning && !isDragging && !dragPreparationActive;
+    }
+
+    private void SettleTrade(CustomerBlood customer)
+    {
+        ConsumeSalaryForCustomer();
+        AwardTradeVillageScore(customer);
     }
 
     public void AwardTradeVillageScore(CustomerBlood customer = null)
@@ -600,6 +613,9 @@ public class Building : MonoBehaviour
 
     public void CancelWaitingCustomersForRelocation()
     {
+        CustomerBlood servedCustomer = counterCustomer;
+        bool itemHandedOff = servedCustomer != null && servedCustomer.HasReceivedPurchaseFrom(this);
+
         if (activeOwnerBlood != null)
             activeOwnerBlood.CancelCurrentService(false);
 
@@ -608,10 +624,15 @@ public class Building : MonoBehaviour
         queueCustomer2 = null;
         serviceRunning = false;
         CustomerBlood.CancelBuildingInteractions(this);
+
+        if (itemHandedOff)
+            SettleTrade(servedCustomer);
     }
 
     public void PrepareForRelocation()
     {
+        RelocationVersion++;
+        customerPurchaseBlockedUntil = Mathf.Max(customerPurchaseBlockedUntil, Time.time + CustomerPurchaseReentryBlockSeconds);
         CancelWaitingCustomersForRelocation();
     }
 
@@ -673,7 +694,7 @@ public class Building : MonoBehaviour
 
         isDragging = true;
         dragPreparationActive = false;
-        customerPurchaseBlockedUntil = Mathf.Max(customerPurchaseBlockedUntil, Time.time + CustomerPurchaseReentryBlockSeconds);
+        PrepareForRelocation();
         transform.localScale = initialScale * DragScaleMultiplier;
         RaiseSortingForDrag();
         Vector3 pointerWorld = GetPointerWorldPosition();
@@ -730,7 +751,6 @@ public class Building : MonoBehaviour
                     occupiedTargetPath.AcceptMovedBuilding(this, null, false, false);
                     dragOriginPath.TransferActiveUpgradeTo(occupiedTargetPath, this);
 
-                    displacedBuilding.PrepareForRelocation();
                     dragOriginPath.AcceptMovedBuilding(displacedBuilding, null, false, false);
                     occupiedTargetPath.TransferActiveUpgradeTo(dragOriginPath, displacedBuilding);
 
@@ -760,7 +780,6 @@ public class Building : MonoBehaviour
                 Building displacedBuilding = occupiedTargetPath.DetachCurrentBuilding(false);
                 if (displacedBuilding != null)
                 {
-                    displacedBuilding.PrepareForRelocation();
                     relocationPath.AcceptMovedBuilding(displacedBuilding, null, false, false);
                     occupiedTargetPath.TransferActiveUpgradeTo(relocationPath, displacedBuilding);
 

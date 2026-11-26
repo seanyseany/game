@@ -15,7 +15,7 @@ public class ExpressionTrigger : MonoBehaviour
 
     private void OnTriggerEnter2D(Collider2D other)
     {
-        if (expression == null || !expression.isActiveAndEnabled) return;
+        if (!isActiveAndEnabled || expression == null || !expression.isActiveAndEnabled) return;
         // Only the body collider counts; a child attack hitbox must not cross a boundary early.
         Player player = other.GetComponent<Player>();
         if (player == null) return;

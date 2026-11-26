@@ -6,6 +6,7 @@ using UnityEngine.SceneManagement;
 public class GameData : MonoBehaviour
 {
     private const string ArcadeScenePrefix = "arcade";
+    private const string BestScoreKey = "Arcade.BestScore";
     private const float SpeedPhaseObstacleMinimumRatio = 0.5f;
     private static int pendingSelectedPlayerType = 1;
     private static int pendingSelectedPlayerLevel = 1;
@@ -55,6 +56,8 @@ public class GameData : MonoBehaviour
     private int runScore = 0;
     private float runScoreElapsed;
     private int o2Score = 0;
+    private int bestScore;
+    private bool bestScoreClearedThisRun;
 
     public static System.Action OnRageStart;
     public static System.Action OnRageEnd;
@@ -132,6 +135,7 @@ public class GameData : MonoBehaviour
     {
         if (Instance != null && Instance != this) { Destroy(gameObject); return; }
         Instance = this;
+        bestScore = Mathf.Max(0, PlayerPrefs.GetInt(BestScoreKey));
         DontDestroyOnLoad(gameObject);
         ApplyPendingSelectedPlayer();
         SceneManager.sceneLoaded += HandleSceneLoaded;
@@ -708,6 +712,7 @@ public class GameData : MonoBehaviour
         runScore = 0;
         runScoreElapsed = 0f;
         o2Score = 0;
+        bestScoreClearedThisRun = false;
 
         MachineGunObstacle.ClearAllSpawnedObstacles();
 
@@ -849,6 +854,7 @@ public class GameData : MonoBehaviour
     {
         if (gameOver) return;
         gameOver = true;
+        RecordBestScore();
         AwardVillageArcadeRewardsOnce();
         OnGameOver?.Invoke();
         var player = ResolvePlayer();
@@ -958,7 +964,33 @@ public class GameData : MonoBehaviour
 
     public int GetRunScore() => runScore;
 
+    public int GetBestScore() => bestScore;
+
     public int GetO2Score() => o2Score;
+
+    [ContextMenu("Clear Arcade Best Score")]
+    public void ClearBestScore()
+    {
+        PlayerPrefs.DeleteKey(BestScoreKey);
+        PlayerPrefs.Save();
+
+        if (Instance != null)
+        {
+            Instance.bestScore = 0;
+            Instance.bestScoreClearedThisRun = true;
+            Instance.ResolveGameOverUi()?.RefreshBestScore(0);
+        }
+    }
+
+    private void RecordBestScore()
+    {
+        if (bestScoreClearedThisRun || runScore <= bestScore)
+            return;
+
+        bestScore = runScore;
+        PlayerPrefs.SetInt(BestScoreKey, bestScore);
+        PlayerPrefs.Save();
+    }
 
     private void UpdateRunScore(float deltaTime)
     {

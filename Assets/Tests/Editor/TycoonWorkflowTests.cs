@@ -1159,6 +1159,10 @@ public sealed class TycoonWorkflowTests
         store.Initialize();
         GameObject box = (GameObject)typeof(StoreIn).GetField("packingBox", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(store);
         Vector3 rest = box.transform.localPosition;
+        SpriteRenderer boxRenderer = box.GetComponent<SpriteRenderer>();
+        Color originalColor = new Color(0.7f, 0.8f, 0.9f, 0.6f);
+        boxRenderer.color = originalColor;
+        Color blockedColor = new Color(0.79f, 0.56f, 0.63f, 0.6f);
         var instance = typeof(VillageManagement).GetProperty("Instance");
         VillageManagement previous = VillageManagement.Instance;
         instance.SetValue(null, village);
@@ -1170,16 +1174,47 @@ public sealed class TycoonWorkflowTests
             Assert.IsTrue(motion.IsFullBoxShaking, "The last purchase must keep the full-state loop");
             Call(motion, "Advance", 2f);
             Assert.IsTrue(motion.IsFullBoxShaking);
-            BoxIn inventory = Inventory(1);
-            inventory.TryReserve(out object token);
-            inventory.CommitReservation(token, Order());
+            Assert.AreEqual(originalColor, boxRenderer.color);
+            Transform referenceBox = MotionSprite().transform;
+            referenceBox.localPosition = rest;
+            DeliveryMotion.ShakeFullBox(referenceBox);
+            DeliveryMotion referenceMotion = referenceBox.GetComponent<DeliveryMotion>();
+            Call(referenceMotion, "Advance", 2f);
+            BoxIn inventory = Inventory(7);
+            for (int i = 0; i < 7; i++)
+            {
+                Assert.IsTrue(inventory.TryReserve(out object token));
+                Assert.IsTrue(inventory.CommitReservation(token, Order()));
+            }
             Set(store, "boxIn", inventory);
             Assert.IsFalse(store.TryPack());
+            Assert.That(Vector4.Distance(boxRenderer.color, blockedColor), Is.LessThan(0.001f));
+            Assert.AreEqual(quantity, receipt.Quantity);
+            Assert.AreEqual(7, inventory.Count);
             Assert.IsTrue(motion.IsFullBoxShaking, "Full inventory must leave the reminder running");
+            Call(motion, "Advance", 0.0125f);
+            Call(referenceMotion, "Advance", 0.0125f);
+            Assert.That(box.transform.localPosition.x - referenceBox.localPosition.x, Is.EqualTo(0.12f).Within(0.001f));
+            Call(motion, "Advance", 0.025f);
+            Call(referenceMotion, "Advance", 0.025f);
+            Assert.That(box.transform.localPosition.x - referenceBox.localPosition.x, Is.EqualTo(-0.12f).Within(0.001f));
+            Assert.That(Vector4.Distance(boxRenderer.color, blockedColor), Is.LessThan(0.001f));
+            Call(motion, "Advance", 0.063f);
+            Call(referenceMotion, "Advance", 0.063f);
+            Assert.AreEqual(referenceBox.localPosition, box.transform.localPosition,
+                "The extra shake must end after 0.1 seconds and leave the original loop in phase.");
+            Assert.AreEqual(originalColor, boxRenderer.color);
+            Assert.IsFalse(store.TryPack());
+            Call(motion, "Advance", 0.07f);
+            Assert.IsFalse(store.TryPack());
+            Call(motion, "Advance", 0.05f);
+            Assert.That(Vector4.Distance(boxRenderer.color, blockedColor), Is.LessThan(0.001f),
+                "Repeated presses extend the tint without making it redder.");
             store.Close();
             Call(store, "OnDisable");
             Assert.IsFalse(motion.IsPlaying);
             Assert.AreEqual(rest, box.transform.localPosition);
+            Assert.AreEqual(originalColor, boxRenderer.color);
             store.gameObject.SetActive(true);
             Call(store, "OnEnable");
             Assert.IsTrue(motion.IsFullBoxShaking);

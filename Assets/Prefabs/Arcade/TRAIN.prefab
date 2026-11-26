@@ -288,6 +288,7 @@ Transform:
   - {fileID: 5912487119419691523}
   - {fileID: 3662275319903837095}
   - {fileID: 4496518749673601240}
+  - {fileID: 152965588985513786}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!114 &412033080555156528
@@ -306,6 +307,7 @@ MonoBehaviour:
   endLocalPos: {x: -4.34, y: 2}
   machineGunPrefab: {fileID: 3528224640946837458}
   machineGunExtraBodyPrefab: {fileID: 2051844838524713543}
+  defaultMachineGunObstacle: {fileID: 5238461836741512567, guid: 4ccff1abe2d474c9cb30942c3414a322, type: 3}
   endDuration: 31
   bodyShiftX: 1.5
   bodyShiftDuration: 0.7
@@ -624,11 +626,11 @@ Transform:
   m_GameObject: {fileID: 2051844838524713543}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: -16.180002, y: 1.74, z: 0}
-  m_LocalScale: {x: 1.5, y: 1.5, z: 1}
+  m_LocalPosition: {x: -17.20241, y: 2.105305, z: 0}
+  m_LocalScale: {x: 1.5789473, y: 1.5789473, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
-  m_Father: {fileID: 4496518749673601240}
+  m_Father: {fileID: 2460176668639277776}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!212 &6525172685940875560
 SpriteRenderer:
@@ -2260,7 +2262,6 @@ Transform:
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 4736653545676508338}
-  - {fileID: 152965588985513786}
   - {fileID: 4105323492281352210}
   - {fileID: 8320645408966036425}
   - {fileID: 4316034475071658554}

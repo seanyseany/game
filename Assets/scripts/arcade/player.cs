@@ -430,9 +430,7 @@ public class Player : MonoBehaviour
         {
             if (isTransformLock && Time.time >= transformLockEndTime)
             {
-                isTransformLock = false;
-                blockJumpUntilReleaseAfterTransform = false;
-                RageTransformFreezeController.Instance.EndNow(this);
+                EndRageTransform();
                 ApplyLocomotionAnimation();
             }
             // ✅ 분노 끝나기 2초 전에만 1번 실행
@@ -445,7 +443,7 @@ public class Player : MonoBehaviour
             // ✅ 분노 끝났을 때
             if (Time.time >= rageEndTime)
             {
-                RageTransformFreezeController.Instance.EndNow(this);
+                EndRageTransform();
                 isRageMode = false;
                 rageWarningBlinkPlayed = false;
                 ClearP2RageLaserReference();
@@ -620,9 +618,22 @@ public class Player : MonoBehaviour
     public void NotifySpeedPhaseCompleted()
     {
         ObserveSpeedPhaseWindow();
-        if (!IsSpeedPhaseAnimationActive && currentAnim == "Jump" && IsAnimatorShowingLogicalState("Jump") &&
-            CanPresentSpeedPhaseTransition && !isAttacking && !isLanding)
-            ChangeAnimation("Jump");
+        if (!UsesArcadeSystems || IsSpeedPhaseAnimationActive || !CanPresentSpeedPhaseTransition ||
+            isAttacking || isLanding || speedPhaseTransition != SpeedPhaseTransition.None)
+            return;
+        if (currentAnim != "Walk" && currentAnim != "Jump" && currentAnim != "Still")
+            return;
+
+        BeginSpeedPhaseTransition();
+        if (speedPhaseTransition == SpeedPhaseTransition.None)
+        {
+            ChangeAnimation(currentAnim);
+            return;
+        }
+
+        // Consume the self-transition before locomotion can finish the previous intro.
+        if (anim.GetCurrentAnimatorStateInfo(0).IsName("Base Speed Start"))
+            anim.Update(0f);
     }
 
     private void BeginSpeedPhaseTransition()
@@ -1601,7 +1612,6 @@ public class Player : MonoBehaviour
         if (isTransformLock)
         {
             attackQueued = false;
-            rb.gravityScale = cachedGravity;
 
             if (ReadKey(KeyCode.Space))
                 blockJumpUntilReleaseAfterTransform = true;
@@ -2794,6 +2804,7 @@ public class Player : MonoBehaviour
 
     private void OnDisable()
     {
+        if (isTransformLock) EndRageTransform();
         RestoreSpawnIntroBodyType();
         ResetSpeedPhasePresentation();
         StopRageSpeedEffect(despawnExisting: true);
@@ -2973,6 +2984,7 @@ public class Player : MonoBehaviour
     {
         if (isDead) return;
         isDead = true;
+        if (isTransformLock) EndRageTransform();
         EndP3AttackPhysicsLock();
         ClearP2RageLaserReference();
         ClearRageTransformSmokes();
@@ -3345,6 +3357,18 @@ public class Player : MonoBehaviour
 
     }
 
+    private void EndRageTransform()
+    {
+        isTransformLock = false;
+        blockJumpUntilReleaseAfterTransform = false;
+        RageTransformFreezeController.EndActivePause(this);
+    }
+
+    internal float GetGravityAfterRageTransform(float previousGravity)
+    {
+        return IsSpawnOrTransferActive ? previousGravity : cachedGravity;
+    }
+
     private void PlayRageTransformAnimation()
     {
         if (anim == null) return;
@@ -3640,6 +3664,7 @@ public class Player : MonoBehaviour
 
     public void ResetPlayer()
     {
+        EndRageTransform();
         ResetSpeedPhasePresentation();
         activeEscalatorContacts.Clear();
         ClearChewingEffects();
@@ -3665,8 +3690,6 @@ public class Player : MonoBehaviour
         justRecoveredFromRage = false;
         attackQueued = false;
         p3NormalAttackQueued = false;
-        isTransformLock = false;
-        blockJumpUntilReleaseAfterTransform = false;
         blockJumpUntilReleaseAfterMachineGunTransfer = false;
         isInvincible = false;
         obstacleTouchCount = 0;
@@ -4092,7 +4115,7 @@ public class Player : MonoBehaviour
 
         if (!active)
         {
-            RageTransformFreezeController.Instance.EndNow(this);
+            EndRageTransform();
             anim.Rebind();      // 🔥 애니메이터 리셋
             anim.Update(0f);
             currentAnim = "";

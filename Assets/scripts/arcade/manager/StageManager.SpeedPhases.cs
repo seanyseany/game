@@ -156,7 +156,11 @@ public partial class StageManager
         StopSpeedPhaseEffects(despawnExisting: false);
         ResetSpeedPhaseSequenceState();
         if (TryStartDeferredSpeedPhaseBoss())
+        {
+            if (speedPhaseExitHoldRemaining <= 0f)
+                NotifyPlayerSpeedPhaseCompleted();
             return;
+        }
         forceNormalPhaseAfterSpeedPhase = true;
         SpawnPhase();
     }
@@ -223,13 +227,16 @@ public partial class StageManager
 
         speedPhaseExitHoldRemaining = Mathf.Max(0f, speedPhaseExitHoldRemaining - Mathf.Max(0f, deltaTime));
         if (speedPhaseExitHoldRemaining <= 0f)
-        {
-            Player player = GameData.Instance != null ? GameData.Instance.playerRef : null;
-            if (player == null)
-                player = Object.FindFirstObjectByType<Player>();
-            if (player != null)
-                player.NotifySpeedPhaseCompleted();
-        }
+            NotifyPlayerSpeedPhaseCompleted();
+    }
+
+    private static void NotifyPlayerSpeedPhaseCompleted()
+    {
+        Player player = GameData.Instance != null ? GameData.Instance.playerRef : null;
+        if (player == null)
+            player = Object.FindFirstObjectByType<Player>();
+        if (player != null)
+            player.NotifySpeedPhaseCompleted();
     }
 
     private void InterruptSpeedPhaseSequenceForRage()

@@ -20,6 +20,9 @@ public class GameOverUI : MonoBehaviour
     public TMP_Text cleanScoreText;   // ENERGY
     public TMP_Text o2ScoreText;      // O2
     public TMP_Text runScoreText;     // SCORE
+    [SerializeField] private ArcadeScoreDisplay gameplayBestScoreDisplay;
+    [SerializeField] private TMP_Text gameOverBestScoreText;
+    private int displayedBestScore = -1;
 
     [Header("Scene")]
     [SerializeField] private string quitSceneName = DefaultQuitSceneName;
@@ -30,6 +33,24 @@ public class GameOverUI : MonoBehaviour
         SetGameOverVisible(false);
         retryButton.onClick.AddListener(OnRetry);
         quitButton.onClick.AddListener(OnQuit);
+    }
+
+    private void Start()
+    {
+        if (GameData.Instance != null)
+            RefreshBestScore(GameData.Instance.GetBestScore());
+    }
+
+    internal void RefreshBestScore(int bestScore)
+    {
+        if (displayedBestScore == bestScore)
+            return;
+
+        displayedBestScore = bestScore;
+        if (gameplayBestScoreDisplay != null)
+            gameplayBestScoreDisplay.SetScore(bestScore);
+        if (gameOverBestScoreText != null)
+            gameOverBestScoreText.text = $"{bestScore}";
     }
 
     private void ResolveGameOverScoreText()
@@ -86,20 +107,22 @@ public class GameOverUI : MonoBehaviour
 
     public void Show()
     {
+        GameData data = GameData.Instance;
         SetGameOverVisible(true);
+        RefreshBestScore(data.GetBestScore());
 
         if (gameOverText != null)
             gameOverText.text = "GAME OVER";
 
-        int clean = GameData.Instance.GetCleanScore();
-        int o2 = GameData.Instance.GetO2Score();
+        int clean = data.GetCleanScore();
+        int o2 = data.GetO2Score();
 
         if (cleanScoreText != null)
             cleanScoreText.text = clean.ToString();
         if (o2ScoreText != null)
             o2ScoreText.text = o2.ToString();
         if (runScoreText != null)
-            runScoreText.text = $"SCORE: {GameData.Instance.GetRunScore()}";
+            runScoreText.text = $"SCORE: {data.GetRunScore()}";
 
     }
 

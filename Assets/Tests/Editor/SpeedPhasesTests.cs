@@ -1433,7 +1433,7 @@ public sealed class SpeedPhasesTests
     }
 
     [UnityTest]
-    public IEnumerator SpeedStartFinishesBeforeLocomotionAndPhaseEndKeepsSpeedUntilHoldExpires()
+    public IEnumerator SpeedStartFinishesBeforeLocomotionAndReplaysWhenExitHoldExpires()
     {
         Player hero = MakePlayer(out _);
         settings.phaseSpawnCount = 1;
@@ -1475,9 +1475,12 @@ public sealed class SpeedPhasesTests
         Assert.IsTrue(hero.anim.GetCurrentAnimatorStateInfo(0).IsName("Base Speed"));
         AdvanceExitHold(0.01f);
         RawPlay(hero, "SyncSpeedPhaseAirAnimation");
-        Assert.IsTrue(hero.anim.GetCurrentAnimatorStateInfo(0).IsName("Base Jump"));
+        Assert.IsTrue(hero.anim.GetCurrentAnimatorStateInfo(0).IsName("Base Speed Start"));
         RawPlay(hero, "ChangeAnimation", "Jump");
+        Assert.IsTrue(hero.anim.GetCurrentAnimatorStateInfo(0).IsName("Base Speed Start"));
+        FinishSpeedTransition(hero);
         Assert.IsTrue(hero.anim.GetCurrentAnimatorStateInfo(0).IsName("Base Jump"));
+        AdvanceExitHold(0.5f);
         RawPlay(hero, "SyncSpeedPhaseAirAnimation");
         Assert.IsTrue(hero.anim.GetCurrentAnimatorStateInfo(0).IsName("Base Jump"), "The completed phase must not restart its exit animation.");
 
@@ -1490,14 +1493,70 @@ public sealed class SpeedPhasesTests
             manager.OnPhasePassed(LastObject.GetComponentInChildren<PhaseEndTrigger>());
             AdvanceExitHold(1.5f);
             RawPlay(hero, "SyncSpeedPhaseAirAnimation");
-            Assert.IsFalse(hero.anim.GetCurrentAnimatorStateInfo(0).IsName("Base Speed Start"),
-                $"Ending during {endAnimation} must not play the exit animation.");
+            if (endAnimation == "Walk")
+            {
+                Assert.IsTrue(hero.anim.GetCurrentAnimatorStateInfo(0).IsName("Base Speed Start"));
+                FinishSpeedTransition(hero);
+                Assert.IsTrue(hero.anim.GetCurrentAnimatorStateInfo(0).IsName("Base Walk"));
+            }
+            else
+            {
+                Assert.IsFalse(hero.anim.GetCurrentAnimatorStateInfo(0).IsName("Base Speed Start"),
+                    $"Ending during {endAnimation} must not play the exit animation.");
+            }
             RawPlay(hero, "ChangeAnimation", "Jump");
             Assert.IsTrue(hero.anim.GetCurrentAnimatorStateInfo(0).IsName("Base Jump"),
                 "A later jump must not play an exit animation queued by a non-jump phase end.");
         }
         manager.ResetState();
         yield return null;
+    }
+
+    [UnityTest]
+    public IEnumerator ExitSpeedStartRestartsWhenTheAnimatorStillShowsTheJumpIntro()
+    {
+        Player hero = MakePlayer(out _);
+        settings.phaseSpawnCount = 1;
+        Begin();
+        Play(hero, "ChangeAnimation", "Walk");
+        PassLastPhase();
+        PassLastPhase();
+        AdvanceExitHold(1.49f);
+        RawPlay(hero, "ChangeAnimation", "Jump");
+        AnimatorStateInfo intro = hero.anim.GetCurrentAnimatorStateInfo(0);
+        Assert.IsTrue(intro.IsName("Base Speed Start"));
+        hero.anim.Update(intro.length + 0.02f);
+        Assert.GreaterOrEqual(hero.anim.GetCurrentAnimatorStateInfo(0).normalizedTime, 1f);
+
+        AdvanceExitHold(0.02f);
+        RawPlay(hero, "SyncSpeedPhaseAirAnimation");
+
+        AnimatorStateInfo exit = hero.anim.GetCurrentAnimatorStateInfo(0);
+        Assert.IsTrue(exit.IsName("Base Speed Start"));
+        Assert.Less(exit.normalizedTime, 1f);
+        FinishSpeedTransition(hero);
+        Assert.IsTrue(hero.anim.GetCurrentAnimatorStateInfo(0).IsName("Base Jump"));
+        yield break;
+    }
+
+    [UnityTest]
+    public IEnumerator DeferredBossStartsTheExitAnimationWhenItRestoresNormalSpeedImmediately()
+    {
+        Player hero = MakePlayer(out _);
+        settings.phaseSpawnCount = 1;
+        Begin();
+        Play(hero, "ChangeAnimation", "Walk");
+        manager.TriggerBossEncounter(3);
+        PassLastPhase();
+        Assert.AreEqual(2f, data.GetStageSpeedMult(), 0.0001f);
+
+        PassLastPhase();
+        RawPlay(hero, "SyncSpeedPhaseAirAnimation");
+        Assert.AreEqual(0.8f, data.GetStageSpeedMult(), 0.0001f);
+        Assert.IsTrue(hero.anim.GetCurrentAnimatorStateInfo(0).IsName("Base Speed Start"));
+        FinishSpeedTransition(hero);
+        Assert.IsTrue(hero.anim.GetCurrentAnimatorStateInfo(0).IsName("Base Walk"));
+        yield break;
     }
 
     [UnityTest]
@@ -1916,6 +1975,74 @@ public sealed class SpeedPhasesTests
     }
 
     [UnityTest]
+    public IEnumerator RageTransformRestoresFallingWhenTheFreezeCapturedZeroGravity()
+    {
+        Player hero = MakePlayer(out _);
+        typeof(Player).GetField("stats", Private).SetValue(hero, StatsManager.GetPlayerStats(hero.CharacterType, 1));
+        float gravity = hero.rb.gravityScale;
+        RigidbodyConstraints2D constraints = hero.rb.constraints;
+        hero.rb.simulated = true;
+        hero.transform.position = new Vector3(0f, 8f, 0f);
+        hero.rb.position = hero.transform.position;
+        Physics2D.SyncTransforms();
+        hero.rb.gravityScale = 0f;
+
+        hero.ActivateRageMode(5f);
+        Vector3 frozenPosition = hero.transform.position;
+        Assert.IsTrue(RageTransformFreezeController.IsGameplayPauseActive);
+        Assert.IsTrue((hero.rb.constraints & RigidbodyConstraints2D.FreezePositionY) != 0);
+        for (int i = 0; i < 3; i++) yield return null;
+        Assert.That(Vector3.Distance(frozenPosition, hero.transform.position), Is.LessThan(0.001f));
+
+        float deadline = Time.realtimeSinceStartup + 5f;
+        while (RageTransformFreezeController.IsGameplayPauseActive && Time.realtimeSinceStartup < deadline)
+            yield return null;
+        Assert.IsFalse(RageTransformFreezeController.IsGameplayPauseActive);
+        Assert.AreEqual(gravity, hero.rb.gravityScale);
+        Assert.AreEqual(constraints, hero.rb.constraints);
+        float transformEnd = (float)typeof(Player).GetField("transformLockEndTime", Private).GetValue(hero);
+        while (Time.time < transformEnd && Time.realtimeSinceStartup < deadline)
+            yield return null;
+        RawPlay(hero, "Update");
+        Assert.IsFalse((bool)typeof(Player).GetField("isTransformLock", Private).GetValue(hero));
+        yield return AssertPlayerFalls(hero);
+    }
+
+    [UnityTest]
+    public IEnumerator CancellingRageMidTransformReleasesBothThePhysicsAndPlayerLock()
+    {
+        Player hero = MakePlayer(out _);
+        typeof(Player).GetField("stats", Private).SetValue(hero, StatsManager.GetPlayerStats(hero.CharacterType, 1));
+        float gravity = hero.rb.gravityScale;
+        RigidbodyConstraints2D constraints = hero.rb.constraints;
+        hero.rb.simulated = true;
+        hero.rb.position = new Vector2(0f, 8f);
+        hero.rb.gravityScale = 0f;
+        hero.ActivateRageMode(5f);
+        Assert.IsTrue(RageTransformFreezeController.IsGameplayPauseActive);
+
+        hero.OnRageModeChanged(false);
+
+        Assert.IsFalse(RageTransformFreezeController.IsGameplayPauseActive);
+        Assert.IsFalse((bool)typeof(Player).GetField("isTransformLock", Private).GetValue(hero));
+        Assert.AreEqual(gravity, hero.rb.gravityScale);
+        Assert.AreEqual(constraints, hero.rb.constraints);
+        yield return AssertPlayerFalls(hero);
+    }
+
+    private static IEnumerator AssertPlayerFalls(Player hero)
+    {
+        Assert.IsTrue(hero.rb.simulated);
+        Assert.AreEqual(RigidbodyType2D.Dynamic, hero.rb.bodyType);
+        float initialY = hero.rb.position.y;
+        float deadline = Time.realtimeSinceStartup + 1f;
+        while (hero.rb.position.y >= initialY && Time.realtimeSinceStartup < deadline)
+            yield return null;
+        Assert.Less(hero.rb.linearVelocity.y, 0f);
+        Assert.Less(hero.rb.position.y, initialY);
+    }
+
+    [UnityTest]
     public IEnumerator EntrySpeedAppliesImmediatelyHoldsThenReturnsToTheNormalSpeedPhaseMultiplier()
     {
         settings.speedMultiplier = 1.6f;
@@ -2287,7 +2414,7 @@ public sealed class SpeedPhasesTests
     }
 
     [UnityTest]
-    public IEnumerator ExitHoldKeepsDirectionalSpeedPosesUntilSpeedAndJumpReturnTogether()
+    public IEnumerator ExitHoldKeepsDirectionalSpeedPosesUntilSpeedReturnsAndSpeedStartPlays()
     {
         Player hero = MakePlayer(out var overrides);
         settings.phaseSpawnCount = 1;
@@ -2322,6 +2449,8 @@ public sealed class SpeedPhasesTests
             hero.anim.Update(0f);
             Assert.AreEqual(0.8f, data.GetStageSpeedMult(), 0.0001f);
             Assert.IsFalse(manager.IsSpeedPhaseAnimationActive);
+            Assert.IsTrue(hero.anim.GetCurrentAnimatorStateInfo(0).IsName("Base Speed Start"));
+            FinishSpeedTransition(hero);
             Assert.IsTrue(hero.anim.GetCurrentAnimatorStateInfo(0).IsName("Base Jump"));
             manager.ResetState();
         }

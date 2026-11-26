@@ -13,6 +13,9 @@ public class ArcadeScoreDisplay : MonoBehaviour
         FixedSpacing
     }
 
+    [Tooltip("연결된 Score의 숫자 스프라이트와 간격을 사용하고, SetScore로 받은 값을 표시합니다.")]
+    [SerializeField] private ArcadeScoreDisplay digitStyleSource;
+
     [Header("Digit Sprites (0-9)")]
     [SerializeField] private Sprite[] digitSprites = new Sprite[10];
 
@@ -30,6 +33,7 @@ public class ArcadeScoreDisplay : MonoBehaviour
 
     private readonly List<Image> digitImages = new List<Image>();
     private Image unitImage;
+    private int assignedScore;
     private int displayedScore = -1;
     private float displayedSpacing = -1f;
     private float displayedVisualGap = -1f;
@@ -64,6 +68,13 @@ public class ArcadeScoreDisplay : MonoBehaviour
     private void OnDisable()
     {
         RestoreVisibility();
+    }
+
+    internal void SetScore(int score)
+    {
+        assignedScore = score;
+        if (isActiveAndEnabled)
+            Refresh();
     }
 
     private void UpdateBossVisibility()
@@ -103,17 +114,23 @@ public class ArcadeScoreDisplay : MonoBehaviour
 
     private void Refresh()
     {
-        UpdateBossVisibility();
+        ArcadeScoreDisplay digitStyle = digitStyleSource;
+        int score = assignedScore;
+        if (digitStyle == null)
+        {
+            UpdateBossVisibility();
+            if (GameData.Instance == null)
+                return;
 
-        if (GameData.Instance == null)
-            return;
+            score = GameData.Instance.GetRunScore();
+            digitStyle = this;
+        }
 
-        int score = GameData.Instance.GetRunScore();
-        int adjustmentHash = GetAdjustmentHash();
+        int adjustmentHash = digitStyle.GetAdjustmentHash();
         if (score == displayedScore
-            && layoutMode == displayedLayoutMode
-            && Mathf.Approximately(visualGap, displayedVisualGap)
-            && Mathf.Approximately(digitSpacing, displayedSpacing)
+            && digitStyle.layoutMode == displayedLayoutMode
+            && Mathf.Approximately(digitStyle.visualGap, displayedVisualGap)
+            && Mathf.Approximately(digitStyle.digitSpacing, displayedSpacing)
             && adjustmentHash == displayedAdjustmentHash
             && unitSprite == displayedUnitSprite
             && Mathf.Approximately(unitGap, displayedUnitGap)
@@ -121,21 +138,23 @@ public class ArcadeScoreDisplay : MonoBehaviour
             return;
 
         displayedScore = score;
-        displayedLayoutMode = layoutMode;
-        displayedVisualGap = visualGap;
-        displayedSpacing = digitSpacing;
+        displayedLayoutMode = digitStyle.layoutMode;
+        displayedVisualGap = digitStyle.visualGap;
+        displayedSpacing = digitStyle.digitSpacing;
         displayedAdjustmentHash = adjustmentHash;
         displayedUnitSprite = unitSprite;
         displayedUnitGap = unitGap;
         displayedUnitOffset = unitOffset;
-        DrawNumber(score);
+        DrawNumber(score, digitStyle);
     }
 
-    private void DrawNumber(int value)
+    private void DrawNumber(int value, ArcadeScoreDisplay digitStyle)
     {
         string number = Mathf.Max(0, value).ToString();
         EnsureImageCount(number.Length);
         float rightEdge = PrepareUnitImage();
+        Sprite[] sprites = digitStyle.digitSprites;
+        float[] spacingAdjustments = digitStyle.digitSpacingAdjustments;
 
         for (int i = 0; i < digitImages.Count; i++)
         {
@@ -146,8 +165,8 @@ public class ArcadeScoreDisplay : MonoBehaviour
                 continue;
 
             int digit = number[number.Length - 1 - i] - '0';
-            image.sprite = digitSprites != null && digit < digitSprites.Length
-                ? digitSprites[digit]
+            image.sprite = sprites != null && digit < sprites.Length
+                ? sprites[digit]
                 : null;
             image.SetNativeSize();
         }
@@ -158,11 +177,11 @@ public class ArcadeScoreDisplay : MonoBehaviour
             image.rectTransform.anchoredPosition = new Vector2(rightEdge, 0f);
 
             int digit = number[number.Length - 1 - i] - '0';
-            float advance = layoutMode == DigitLayoutMode.SpriteWidth
-                ? image.rectTransform.rect.width + visualGap
-                : digitSpacing;
-            if (digitSpacingAdjustments != null && digit < digitSpacingAdjustments.Length)
-                advance += digitSpacingAdjustments[digit];
+            float advance = digitStyle.layoutMode == DigitLayoutMode.SpriteWidth
+                ? image.rectTransform.rect.width + digitStyle.visualGap
+                : digitStyle.digitSpacing;
+            if (spacingAdjustments != null && digit < spacingAdjustments.Length)
+                advance += spacingAdjustments[digit];
 
             rightEdge -= Mathf.Max(0f, advance);
         }

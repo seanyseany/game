@@ -257,7 +257,6 @@ public class SpecialBuilding : MonoBehaviour
                         currentPath = occupiedTargetPath;
                         occupiedTargetPath.AcceptMovedSpecialBuilding(this, null, false, false);
 
-                        displacedBuilding.PrepareForRelocation();
                         dragOriginPath.AcceptMovedBuilding(displacedBuilding, null, false, false);
                         occupiedTargetPath.TransferActiveUpgradeTo(dragOriginPath, displacedBuilding);
                         occupiedTargetPath.SaveCurrentSpecialBuildingState(true);
@@ -295,7 +294,6 @@ public class SpecialBuilding : MonoBehaviour
                     Building displacedBuilding = occupiedTargetPath.DetachCurrentBuilding(false);
                     if (displacedBuilding != null)
                     {
-                        displacedBuilding.PrepareForRelocation();
                         relocationPath.AcceptMovedBuilding(displacedBuilding, null, false, false);
                         occupiedTargetPath.TransferActiveUpgradeTo(relocationPath, displacedBuilding);
 

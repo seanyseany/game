@@ -220,13 +220,12 @@ public class MachineGun : MonoBehaviour
     private void CacheAnimators()
     {
         machineGunAnimator = GetComponent<Animator>();
-        GameObject effectObject = GetFireEffectObject();
-        fireEffectAnimator = effectObject != null ? effectObject.GetComponent<Animator>() : null;
+        fireEffectAnimator = runtimeFireEffect != null ? runtimeFireEffect.GetComponent<Animator>() : null;
     }
 
     private void ApplyFireEffectLocalPosition()
     {
-        GameObject effectObject = GetFireEffectObject();
+        GameObject effectObject = runtimeFireEffect;
         if (effectObject == null)
             return;
 
@@ -239,7 +238,7 @@ public class MachineGun : MonoBehaviour
 
     private void SetFireAnimationPlaying(bool isPlaying)
     {
-        GameObject effectObject = GetFireEffectObject();
+        GameObject effectObject = runtimeFireEffect;
         if (effectObject != null && effectObject.activeSelf != isPlaying)
             effectObject.SetActive(isPlaying);
 
@@ -264,11 +263,6 @@ public class MachineGun : MonoBehaviour
         runtimeFireEffect = Instantiate(fireEffect, transform);
         runtimeFireEffect.name = fireEffect.name;
         runtimeFireEffect.SetActive(false);
-    }
-
-    private GameObject GetFireEffectObject()
-    {
-        return runtimeFireEffect != null ? runtimeFireEffect : fireEffect;
     }
 
     private static void SetAnimatorPlaying(Animator animator, bool isPlaying)

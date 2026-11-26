@@ -12,6 +12,8 @@ using Object = UnityEngine.Object;
 public sealed class CustomerSurprisePlayTests
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static readonly float SurpriseDuration = (float)typeof(CustomerBlood)
+        .GetField("SurpriseDuration", BindingFlags.Static | BindingFlags.NonPublic).GetRawConstantValue();
     private int previousCaptureFramerate;
 
     [UnitySetUp]
@@ -34,7 +36,7 @@ public sealed class CustomerSurprisePlayTests
     }
 
     [UnityTest]
-    public IEnumerator ClickPausesForPointThreeSecondsThenResumesMovementAndRestoresCurrentSprite()
+    public IEnumerator ClickPausesForTheSurpriseDurationThenResumesMovementAndRestoresCurrentSprite()
     {
         var camera = new GameObject("Camera", typeof(Camera)).GetComponent<Camera>();
         camera.tag = "MainCamera";
@@ -76,20 +78,20 @@ public sealed class CustomerSurprisePlayTests
         Assert.IsTrue(root.GetComponent<Collider2D>().enabled);
         Assert.AreSame(surprise, renderer.sprite);
 
-        yield return WaitForGameSeconds(0.1f);
+        yield return WaitForGameSeconds(SurpriseDuration * 0.2f);
         Set(customer, "purchaseFinished", true);
         Type visualState = typeof(CustomerBlood).GetNestedType("VisualState", BindingFlags.NonPublic);
         typeof(CustomerBlood).GetMethod("ApplyVisualState", Private)
             .Invoke(customer, new[] { Enum.Parse(visualState, "CarryingItem") });
         Assert.AreSame(surprise, renderer.sprite);
         Click(customer, camera, customer.transform.position);
-        yield return WaitForGameSeconds(0.18f);
-        Assert.AreSame(surprise, renderer.sprite, "A second click must restart the 0.3-second duration.");
+        yield return WaitForGameSeconds(SurpriseDuration * 0.7f);
+        Assert.AreSame(surprise, renderer.sprite, "A second click must restart the surprise duration.");
         Assert.That(Vector2.Distance(stoppedPosition, body.position), Is.LessThan(0.001f));
-        yield return WaitForGameSeconds(0.22f);
+        yield return WaitForGameSeconds(SurpriseDuration * 0.6f);
         Assert.AreSame(carrying, renderer.sprite, "Expiry must restore the latest underlying state.");
-        Assert.Greater(customer.transform.position.x, stoppedPosition.x, "Movement must resume after 0.3 seconds.");
-        Assert.Greater(Get<float>(customer, "surpriseWalkPauseTime"), 0.3f,
+        Assert.Greater(customer.transform.position.x, stoppedPosition.x, "Movement must resume after the surprise ends.");
+        Assert.Greater(Get<float>(customer, "surpriseWalkPauseTime"), SurpriseDuration,
             "Restarting surprise must also account for the total walking time that was paused.");
         yield return WaitForGameSeconds(1.6f);
         Assert.That(customer.transform.position.x, Is.EqualTo(3f).Within(0.03f));
@@ -106,7 +108,7 @@ public sealed class CustomerSurprisePlayTests
     }
 
     [UnityTest]
-    public IEnumerator TradingBlocksSurpriseAndReceivingCancelsAnExistingPause()
+    public IEnumerator ShopApproachAndCounterWaitAllowSurpriseButTradeSpritePlaysFirst()
     {
         var camera = new GameObject("Camera", typeof(Camera)).GetComponent<Camera>();
         camera.tag = "MainCamera";
@@ -133,22 +135,32 @@ public sealed class CustomerSurprisePlayTests
         {
             Set(customer, flag, true);
             Click(customer, camera, customer.transform.position);
-            Assert.AreSame(walking, renderer.sprite, flag + " must block surprise.");
+            Assert.AreSame(surprise, renderer.sprite, flag + " must allow surprise before the trade sprite appears.");
             Set(customer, flag, false);
+            yield return WaitForGameSeconds(0.35f);
+            Assert.AreSame(walking, renderer.sprite);
         }
 
         var building = new GameObject("Shop", typeof(BoxCollider2D)).AddComponent<Building>();
-        building.GetComponent<BoxCollider2D>().size = Vector2.one * 4f;
+        BoxCollider2D shopCollider = building.GetComponent<BoxCollider2D>();
+        shopCollider.size = Vector2.one * 4f;
+        shopCollider.isTrigger = true;
         Set(building, "isPlaced", true);
         Set(customer, "pendingPurchaseBuilding", building);
-        Click(customer, camera, customer.transform.position);
-        Assert.AreSame(walking, renderer.sprite, "Approaching the shop must keep the purchase moving.");
-        Set(customer, "waitingAtCounter", true);
+        building.CustomerPoint.position = Vector3.right * 0.8f;
+        customer.MoveToQueueSlot(building, Building.QueueSlot.Counter, building.CustomerPoint.position);
+        yield return WaitForGameSeconds(0.1f);
+        Rigidbody2D body = root.GetComponent<Rigidbody2D>();
+        Assert.That(body.position.x, Is.InRange(0.01f, 0.79f));
+        yield return ClickAndCheckPause(customer, camera, renderer, body, surprise);
+        yield return WaitForGameSeconds(0.62f);
+        Assert.That(body.position.x, Is.EqualTo(0.8f).Within(0.03f));
+        Assert.IsTrue(Get<bool>(customer, "waitingAtCounter"));
         Vector2 customerScreenPoint = camera.WorldToScreenPoint(customer.transform.position);
         MethodInfo tryHold = typeof(Building).GetMethod("TryBeginPointerHold", Private);
         Assert.IsFalse((bool)tryHold.Invoke(building, new object[] { customerScreenPoint, -1 }),
             "A press over the customer must not start a shop hold that could cancel the trade.");
-        Assert.IsTrue((bool)tryHold.Invoke(building, new object[] { (Vector2)camera.WorldToScreenPoint(Vector3.right), -1 }),
+        Assert.IsTrue((bool)tryHold.Invoke(building, new object[] { (Vector2)camera.WorldToScreenPoint(customer.transform.position + Vector3.right), -1 }),
             "The shop must still accept a press away from the customer.");
         typeof(Building).GetMethod("ReleasePointerHold", Private).Invoke(building, null);
         Set(customer, "waitingAtCounter", false);
@@ -158,10 +170,30 @@ public sealed class CustomerSurprisePlayTests
         Assert.AreSame(surprise, renderer.sprite);
         Set(customer, "purchaseSequenceRunning", true);
         customer.StartCoroutine(customer.ReceivePurchasedItemRoutine(null));
-        Assert.AreSame(receiving, renderer.sprite, "Receiving an item must cancel an existing surprise.");
+        Assert.AreSame(receiving, renderer.sprite, "Receiving an item must take priority over an existing surprise.");
         Click(customer, camera, customer.transform.position);
         Assert.AreSame(receiving, renderer.sprite, "Touching during the trade must not replace the receiving sprite.");
-        yield return WaitForGameSeconds(0.6f);
+        yield return WaitForGameSeconds(0.3f);
+        Assert.AreSame(receiving, renderer.sprite, "The handoff must keep the receiving sprite until the transition ends.");
+        Click(customer, camera, customer.transform.position);
+        yield return WaitForGameSeconds(0.28f);
+        Assert.AreSame(surprise, renderer.sprite, "Touches during the trade must play after the receiving sprite finishes.");
+        Vector2 pausePosition = body.position;
+        customer.StartCoroutine(customer.MoveDirectToPointRoutine(customer.transform.position + Vector3.right));
+        yield return WaitForGameSeconds(0.08f);
+        Assert.That(Vector2.Distance(pausePosition, body.position), Is.LessThan(0.001f));
+        yield return WaitForGameSeconds(0.3f);
+        Assert.AreSame(carrying, renderer.sprite);
+        Assert.Greater(body.position.x, pausePosition.x);
+
+        customer.StartCoroutine(customer.ReceivePurchasedItemRoutine(null));
+        Assert.IsFalse(Get<bool>(customer, "surprisePendingAfterTrade"));
+        Click(customer, camera, customer.transform.position);
+        Assert.AreSame(receiving, renderer.sprite);
+        Assert.IsTrue(Get<bool>(customer, "surprisePendingAfterTrade"), "A tap during receiving must be queued even without a prior surprise.");
+        yield return WaitForGameSeconds(0.58f);
+        Assert.AreSame(surprise, renderer.sprite);
+        yield return WaitForGameSeconds(0.32f);
         Assert.AreSame(carrying, renderer.sprite);
         Click(customer, camera, customer.transform.position);
         Assert.AreSame(surprise, renderer.sprite, "Touching must work again after the trade finishes.");
@@ -247,7 +279,7 @@ public sealed class CustomerSurprisePlayTests
     }
 
     [UnityTest]
-    public IEnumerator RepeatedClickFeedbackDoesNotDelayOrRedirectDespawn()
+    public IEnumerator SurprisePausesTheReturnWalkThenTheCustomerDespawnsAtTheSameEntrance()
     {
         var camera = new GameObject("Camera", typeof(Camera)).GetComponent<Camera>();
         camera.tag = "MainCamera";
@@ -284,21 +316,26 @@ public sealed class CustomerSurprisePlayTests
 
         var returnRoutine = (IEnumerator)typeof(CustomerBlood).GetMethod("ReturnToEntranceAndDespawn", Private)
             .Invoke(customer, null);
+        customer.StartCoroutine(returnRoutine);
+        yield return WaitForGameSeconds(0.1f);
+        var body = root.GetComponent<Rigidbody2D>();
+        Assert.That(body.position.x, Is.InRange(-0.9f, -0.01f));
         Click(customer, camera, customer.transform.position);
         Assert.AreSame(surprise, root.GetComponent<SpriteRenderer>().sprite);
-        customer.StartCoroutine(returnRoutine);
-        float deadline = Time.time + 1f;
+        Vector2 stoppedPosition = body.position;
+        yield return WaitForGameSeconds(SurpriseDuration * 0.8f);
+        Assert.AreSame(surprise, root.GetComponent<SpriteRenderer>().sprite);
+        Assert.That(Vector2.Distance(stoppedPosition, body.position), Is.LessThan(0.001f));
+
+        float deadline = Time.time + 1.5f;
         while (root.activeSelf && Time.time < deadline)
         {
-            Click(customer, camera, customer.transform.position);
-            Assert.AreSame(surprise, root.GetComponent<SpriteRenderer>().sprite);
             Assert.LessOrEqual(customer.transform.position.x, 0f, "The return route must head back toward the entrance.");
-            yield return WaitForGameSeconds(0.06f);
+            yield return null;
         }
 
-        Assert.IsFalse(root.activeSelf, "Repeated clicks must let the customer finish the exit and be recycled.");
+        Assert.IsFalse(root.activeSelf, "The customer must finish the exit after the surprise and be recycled.");
         Assert.AreEqual(entrance.DespawnWorldPosition, customer.transform.position);
-        Assert.AreEqual(0f, Get<float>(customer, "surpriseWalkPauseTime"), "Exit feedback must not pause movement.");
         Object.Destroy(surprise);
         Object.Destroy(texture);
     }
@@ -338,11 +375,9 @@ public sealed class CustomerSurprisePlayTests
         Assert.IsNull(Get<GameObject>(customer, "clickEmojiInstance"));
         Set(customer, "purchaseSequenceRunning", true);
         Click(customer, camera, customer.transform.position);
-        Assert.IsNull(Get<GameObject>(customer, "clickEmojiInstance"), "Trading must also block click emojis.");
-        Set(customer, "purchaseSequenceRunning", false);
-        Click(customer, camera, customer.transform.position);
         GameObject first = Get<GameObject>(customer, "clickEmojiInstance");
-        Assert.IsNotNull(first, "The registered emoji must be instantiated during the click itself.");
+        Assert.IsNotNull(first, "Deciding to buy must not block the click emoji.");
+        Set(customer, "purchaseSequenceRunning", false);
         Assert.AreEqual(customer.transform.position, first.transform.position);
         Assert.AreSame(walking, root.GetComponent<SpriteRenderer>().sprite, "An unassigned surprise sprite must not hide the customer.");
         ArcadePopup popup = first.GetComponent<ArcadePopup>();
@@ -393,8 +428,10 @@ public sealed class CustomerSurprisePlayTests
         Click(customer, camera, customer.transform.position);
         Assert.AreSame(surprise, renderer.sprite);
         Vector2 pausedPosition = body.position;
+        Vector3 pausedVisualPosition = customer.transform.position;
         yield return WaitForGameSeconds(0.08f);
         Assert.That(Vector2.Distance(pausedPosition, body.position), Is.LessThan(0.001f));
+        Assert.That(Vector3.Distance(pausedVisualPosition, customer.transform.position), Is.LessThan(0.001f));
     }
 
     private static IEnumerator WaitForGameSeconds(float seconds)

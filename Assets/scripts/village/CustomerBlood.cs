@@ -11,7 +11,7 @@ public class CustomerBlood : MonoBehaviour
     private const int MaxLiftUsesPerTrip = 2;
     private const float SatisfactionEmojiHoldDuration = 1f;
     private const float SatisfactionEmojiFadeDuration = 0.5f;
-    private const float SurpriseDuration = 0.3f;
+    private const float SurpriseDuration = 0.15f;
     private const int MinimumEmojiSortingOrder = 400;
 
     private static readonly System.Collections.Generic.HashSet<CustomerBlood> ActiveCustomers =
@@ -48,7 +48,7 @@ public class CustomerBlood : MonoBehaviour
     [SerializeField] private int maximumBodySortingOrder = 190;
 
     [Header("Surprise Sprite")]
-    [SerializeField, Tooltip("손님 클릭/터치 시 표시할 놀람 스프라이트입니다. 일반 이동 중에는 0.3초간 멈춥니다.")]
+    [SerializeField, Tooltip("손님 클릭/터치 시 표시할 놀람 스프라이트입니다. 이동 중에는 잠시 멈춥니다.")]
     private Sprite surpriseSprite;
     [Header("Click Emoji")]
     [SerializeField, Tooltip("손님 클릭/터치 시 생성할 BloodCustomer 이모지입니다. 표시 시간은 프리팹의 Arcade Popup 설정을 따릅니다.")]
@@ -63,6 +63,7 @@ public class CustomerBlood : MonoBehaviour
     private Coroutine clickEmojiRoutine;
     private GameObject clickEmojiInstance;
     private Coroutine surpriseRoutine;
+    private bool surprisePendingAfterTrade;
     private Sprite normalSprite;
     private EntranceManagement ownerEntranceManagement;
     private Entrance sourceEntrance;
@@ -71,6 +72,9 @@ public class CustomerBlood : MonoBehaviour
     private Building targetBuilding;
     private SpecialBuilding targetSpecialBuilding;
     private Building pendingPurchaseBuilding;
+    private Vector3? purchaseBranchPoint;
+    private int purchaseBuildingRelocationVersion;
+    private Dictionary<Building, int> cancelledPurchaseLocations;
     private CustomerBlood sourcePrefab;
     private Building.QueueSlot currentQueueSlot = Building.QueueSlot.None;
     private GameObject heldItemInstance;
@@ -81,7 +85,6 @@ public class CustomerBlood : MonoBehaviour
     private bool purchaseFinished;
     private bool transitioningToCarry;
     private bool purchaseSequenceRunning;
-    private bool returningToDespawn;
     private bool hasVisitedSpecialBuildingThisTrip;
     private bool specialBuildingRelocatedDuringVisit;
     private bool specialBuildingVisitEndedWithDespawn;
@@ -107,10 +110,8 @@ public class CustomerBlood : MonoBehaviour
     public string SpawnEntryId => spawnEntryId;
     public CustomerBlood SourcePrefab => sourcePrefab;
     public float ReceiveItemSpawnDelay => receiveItemSpawnDelay;
-    private bool IsTrading => transitioningToCarry || (!purchaseFinished &&
-        (pendingPurchaseBuilding != null || purchaseSequenceRunning || waitingAtCounter || currentQueueSlot != Building.QueueSlot.None));
+    private bool IsShowingTradeSprite => transitioningToCarry && spriteRenderer != null && receiveItemSprite != null;
     private bool HasSurpriseFeedback => surpriseSprite != null || clickEmojiPrefab != null;
-    private bool CanShowSurprise => HasSurpriseFeedback && !IsTrading;
     private float TripTime => Time.time - surpriseWalkPauseTime;
 
     private void Awake()
@@ -149,7 +150,7 @@ public class CustomerBlood : MonoBehaviour
 
     private void Update()
     {
-        if (!CanShowSurprise || Input.touchCount >= 2 || Tycoon.DeliveryRuntime.BlocksWorldInput) return;
+        if (!HasSurpriseFeedback || Input.touchCount >= 2 || Tycoon.DeliveryRuntime.BlocksWorldInput) return;
 
         int touchCount = Input.touchCount;
         for (int i = 0; i < touchCount; i++)
@@ -163,17 +164,36 @@ public class CustomerBlood : MonoBehaviour
 
     private void TryShowSurpriseAtScreenPoint(Vector2 screenPoint)
     {
-        if (!isActiveAndEnabled || !CanShowSurprise ||
+        if (!isActiveAndEnabled || !HasSurpriseFeedback ||
             Tycoon.DeliveryRuntime.BlocksWorldInput || Tycoon.DeliveryPointer.FindUiTarget(screenPoint) != null)
             return;
 
         Camera cameraRef = Camera.main;
         if (cameraRef == null || !OverlapsScreenPoint(screenPoint, cameraRef)) return;
 
+        if (IsShowingTradeSprite)
+        {
+            surprisePendingAfterTrade = true;
+            return;
+        }
+
+        PlaySurprise();
+    }
+
+    private void PlaySurprise()
+    {
         if (surpriseRoutine == null && spriteRenderer != null) normalSprite = spriteRenderer.sprite;
         if (surpriseRoutine != null) StopCoroutine(surpriseRoutine);
         surpriseRoutine = StartCoroutine(SurpriseRoutine());
         ShowClickEmoji();
+    }
+
+    private void PlayPendingSurprise()
+    {
+        if (!surprisePendingAfterTrade) return;
+        surprisePendingAfterTrade = false;
+        if (isActiveAndEnabled && HasSurpriseFeedback)
+            PlaySurprise();
     }
 
     internal static bool HasCustomerAtScreenPoint(Vector2 screenPoint)
@@ -202,10 +222,11 @@ public class CustomerBlood : MonoBehaviour
     private IEnumerator SurpriseRoutine()
     {
         if (spriteRenderer != null && surpriseSprite != null) spriteRenderer.sprite = surpriseSprite;
-        if (!returningToDespawn)
+        ResetWalkStretch();
+        if (body != null)
         {
-            ResetWalkStretch();
-            if (body != null) body.linearVelocity = Vector2.zero;
+            body.position = transform.position;
+            body.linearVelocity = Vector2.zero;
         }
         yield return new WaitForSeconds(SurpriseDuration);
         surpriseRoutine = null;
@@ -214,15 +235,16 @@ public class CustomerBlood : MonoBehaviour
 
     private bool TryPauseWalkingForSurprise()
     {
-        if (surpriseRoutine == null || returningToDespawn)
+        if (surpriseRoutine == null)
             return false;
 
         surpriseWalkPauseTime += Time.fixedDeltaTime;
         return true;
     }
 
-    private void ClearSurprise()
+    private void ClearSurprise(bool replayAfterTrade = false)
     {
+        surprisePendingAfterTrade = replayAfterTrade && (surprisePendingAfterTrade || surpriseRoutine != null);
         ClearClickEmoji();
         if (surpriseRoutine == null) return;
         StopCoroutine(surpriseRoutine);
@@ -403,10 +425,20 @@ public class CustomerBlood : MonoBehaviour
         return activeMoveTargetTransform == null;
     }
 
+    internal bool HasReceivedPurchaseFrom(Building building)
+    {
+        return targetBuilding == building && purchaseFinished;
+    }
+
     public void CancelBuildingWaitAndResumeWay(Building building)
     {
         if (building == null || !IsInteractingWithBuilding(building))
             return;
+
+        if (!purchaseFinished)
+            (cancelledPurchaseLocations ??= new Dictionary<Building, int>())[building] = purchaseBuildingRelocationVersion;
+        Vector3? returnPoint = purchaseBranchPoint;
+        purchaseBranchPoint = null;
 
         if (moveRoutine != null)
         {
@@ -429,25 +461,32 @@ public class CustomerBlood : MonoBehaviour
         transitioningToCarry = false;
         purchaseReceiveRoutineVersion++;
         if (!purchaseFinished)
+        {
             ClearHeldItem();
-        ClearActiveMoveTarget();
-
-        if (!purchaseFinished)
             ApplyVisualState(VisualState.Walking);
+        }
+        else
+        {
+            ApplyVisualState(VisualState.CarryingItem);
+            UpdateHeldItemPosition(heldItemLocalPosition);
+        }
+        ClearActiveMoveTarget();
+        building.NotifyCustomerLeaving(this);
+        PlayPendingSurprise();
 
         if (!isActiveAndEnabled)
             return;
 
-        lifeRoutine = StartCoroutine(ResumeAfterBuildingCancelRoutine());
+        lifeRoutine = StartCoroutine(ResumeAfterBuildingCancelRoutine(returnPoint));
     }
 
     public void MoveToQueueSlot(Building building, Building.QueueSlot slot, Vector3 worldTarget)
     {
-        ClearSurprise();
         if (moveRoutine != null)
             StopCoroutine(moveRoutine);
 
         targetBuilding = building;
+        purchaseBuildingRelocationVersion = building != null ? building.RelocationVersion : 0;
         currentQueueSlot = slot;
         Transform queueTarget = GetQueueSlotTransform(building, slot);
         moveRoutine = queueTarget != null
@@ -466,18 +505,31 @@ public class CustomerBlood : MonoBehaviour
                 slot));
     }
 
-    public IEnumerator ReceivePurchasedItemRoutine(GameObject itemPrefab, System.Action onItemSpawned = null)
+    public IEnumerator ReceivePurchasedItemRoutine(
+        GameObject itemPrefab,
+        System.Action onItemSpawned = null,
+        Building purchaseBuilding = null)
     {
-        ClearSurprise();
         int routineVersion = ++purchaseReceiveRoutineVersion;
         waitingAtCounter = false;
         transitioningToCarry = true;
+        if (IsShowingTradeSprite)
+            ClearSurprise(replayAfterTrade: true);
         ApplyVisualState(VisualState.ReceivingItem);
 
         yield return new WaitForSeconds(receiveItemSpawnDelay);
 
         if (routineVersion != purchaseReceiveRoutineVersion)
             yield break;
+
+        if (purchaseBuilding != null &&
+            (targetBuilding != purchaseBuilding ||
+             purchaseBuilding.RelocationVersion != purchaseBuildingRelocationVersion ||
+             !purchaseBuilding.IsServingCustomer(this)))
+        {
+            CancelBuildingWaitAndResumeWay(purchaseBuilding);
+            yield break;
+        }
 
         if (itemPrefab != null && heldItemInstance == null)
         {
@@ -488,6 +540,7 @@ public class CustomerBlood : MonoBehaviour
             heldItemRenderers = heldItemInstance.GetComponentsInChildren<SpriteRenderer>(true);
         }
 
+        purchaseFinished = true;
         UpdateHeldItemPosition(receiveItemLocalPosition);
         UpdateSortingOrders();
         onItemSpawned?.Invoke();
@@ -501,10 +554,12 @@ public class CustomerBlood : MonoBehaviour
             yield break;
         }
 
-        purchaseFinished = true;
         transitioningToCarry = false;
         ApplyVisualState(VisualState.CarryingItem);
         UpdateHeldItemPosition(heldItemLocalPosition);
+        if (purchaseBuilding != null)
+            purchaseBuilding.CompleteService(this);
+        PlayPendingSurprise();
     }
 
     public void NotifySpecialBuildingRelocationStarted(SpecialBuilding specialBuilding)
@@ -533,9 +588,9 @@ public class CustomerBlood : MonoBehaviour
         yield return ReturnToEntranceAndDespawn();
     }
 
-    private IEnumerator ResumeAfterBuildingCancelRoutine()
+    private IEnumerator ResumeAfterBuildingCancelRoutine(Vector3? returnPoint)
     {
-        yield return ReturnToWayAndResumeRoutine();
+        yield return ReturnToWayAndResumeRoutine(returnPoint);
 
         if (liftTravelEndedWithDespawn)
             yield break;
@@ -588,7 +643,6 @@ public class CustomerBlood : MonoBehaviour
 
     private IEnumerator ReturnToEntranceAndDespawn()
     {
-        returningToDespawn = true;
         if (targetBuilding != null)
             targetBuilding.NotifyCustomerLeaving(this);
 
@@ -602,14 +656,18 @@ public class CustomerBlood : MonoBehaviour
         ownerEntranceManagement?.RecycleCustomer(this);
     }
 
-    private IEnumerator ReturnToWayAndResumeRoutine()
+    private IEnumerator ReturnToWayAndResumeRoutine(Vector3? returnPoint)
     {
-        if (currentWay != null && routeSequenceIndex != int.MinValue)
+        if (returnPoint.HasValue)
+        {
+            yield return MoveToRoutine(returnPoint.Value, false, null);
+        }
+        else if (currentWay != null && routeSequenceIndex != int.MinValue)
         {
             int closestNodeIndex = currentWay.GetClosestRouteNodeIndex(routeSequenceIndex, transform.position);
             if (closestNodeIndex >= 0 && currentWay.TryGetRouteNode(routeSequenceIndex, closestNodeIndex, out Vector3 worldPoint))
             {
-                yield return MoveToRouteNodeRoutine(closestNodeIndex);
+                yield return MoveToRoutine(worldPoint, false, null);
                 currentRouteNodeIndex = closestNodeIndex;
             }
         }
@@ -632,7 +690,7 @@ public class CustomerBlood : MonoBehaviour
         activeMoveTargetTransform = null;
         activeMoveTargetPosition = WithFixedZ(targetPosition);
 
-        while (Vector3.Distance(transform.position, activeMoveTargetPosition) > 0.03f)
+        while (true)
         {
             if (expectedBuilding != null &&
                 (targetBuilding != expectedBuilding || currentQueueSlot != expectedSlot))
@@ -649,6 +707,9 @@ public class CustomerBlood : MonoBehaviour
                 continue;
             }
 
+            if (Vector3.Distance(transform.position, activeMoveTargetPosition) <= 0.03f)
+                break;
+
             Vector3 next = Vector3.MoveTowards(transform.position, activeMoveTargetPosition, moveSpeed * Time.fixedDeltaTime);
             next.z = fixedZ;
             UpdateFacing(next.x - transform.position.x);
@@ -657,12 +718,7 @@ public class CustomerBlood : MonoBehaviour
                 body.position = next;
             ApplyWalkStretch();
             UpdateSortingOrders();
-            if (!purchaseFinished)
-                ApplyVisualState(VisualState.Walking);
-            else if (transitioningToCarry)
-                ApplyVisualState(VisualState.ReceivingItem);
-            else
-                ApplyVisualState(VisualState.CarryingItem);
+            ApplyMovementVisualState();
             yield return waitForFixedUpdate;
         }
 
@@ -702,7 +758,7 @@ public class CustomerBlood : MonoBehaviour
         activeMoveTargetTransform = targetTransform;
         activeMoveTargetPosition = WithFixedZ(targetTransform != null ? targetTransform.position : fallbackWorldPosition);
 
-        while (Vector3.Distance(transform.position, GetCurrentMoveTargetPosition(fallbackWorldPosition)) > 0.03f)
+        while (true)
         {
             if (expectedBuilding != null &&
                 (targetBuilding != expectedBuilding || currentQueueSlot != expectedSlot))
@@ -720,6 +776,9 @@ public class CustomerBlood : MonoBehaviour
             }
 
             Vector3 moveTarget = GetCurrentMoveTargetPosition(fallbackWorldPosition);
+            if (Vector3.Distance(transform.position, moveTarget) <= 0.03f)
+                break;
+
             Vector3 next = Vector3.MoveTowards(transform.position, moveTarget, moveSpeed * Time.fixedDeltaTime);
             next.z = fixedZ;
             UpdateFacing(next.x - transform.position.x);
@@ -728,12 +787,7 @@ public class CustomerBlood : MonoBehaviour
                 body.position = next;
             ApplyWalkStretch();
             UpdateSortingOrders();
-            if (!purchaseFinished)
-                ApplyVisualState(VisualState.Walking);
-            else if (transitioningToCarry)
-                ApplyVisualState(VisualState.ReceivingItem);
-            else
-                ApplyVisualState(VisualState.CarryingItem);
+            ApplyMovementVisualState();
             yield return waitForFixedUpdate;
         }
 
@@ -789,6 +843,9 @@ public class CustomerBlood : MonoBehaviour
 
         targetBuilding = null;
         pendingPurchaseBuilding = null;
+        purchaseBranchPoint = null;
+        purchaseBuildingRelocationVersion = 0;
+        cancelledPurchaseLocations?.Clear();
         currentWay = null;
         currentPath = null;
         sourceEntrance = null;
@@ -798,7 +855,6 @@ public class CustomerBlood : MonoBehaviour
         purchaseFinished = false;
         transitioningToCarry = false;
         purchaseSequenceRunning = false;
-        returningToDespawn = false;
         purchaseReceiveRoutineVersion++;
         spawnEntryId = string.Empty;
         routeSequenceIndex = int.MinValue;
@@ -948,6 +1004,12 @@ public class CustomerBlood : MonoBehaviour
         RefreshSpriteRendererCache();
     }
 
+    private void ApplyMovementVisualState()
+    {
+        VisualState walkingState = purchaseFinished ? VisualState.CarryingItem : VisualState.Walking;
+        ApplyVisualState(transitioningToCarry ? VisualState.ReceivingItem : walkingState);
+    }
+
     private void ApplyVisualState(VisualState state)
     {
         if (spriteRenderer == null)
@@ -1056,7 +1118,8 @@ public class CustomerBlood : MonoBehaviour
             TryChoosePurchaseTargetAlongSegment(segmentStart, targetPoint, out Building building, out Path path, out Vector3 branchPoint))
         {
             pendingPurchaseBuilding = building;
-            ClearSurprise();
+            purchaseBranchPoint = branchPoint;
+            purchaseBuildingRelocationVersion = building.RelocationVersion;
             yield return MoveToRoutine(branchPoint, false, null);
 
             if (pendingPurchaseBuilding != building)
@@ -1065,7 +1128,9 @@ public class CustomerBlood : MonoBehaviour
                 yield break;
             }
 
-            if (building != null && building.TryEnterQueue(this, out Building.QueueSlot slot, out _))
+            if (building != null && path != null && path.Building == building &&
+                building.RelocationVersion == purchaseBuildingRelocationVersion &&
+                building.TryEnterQueue(this, out Building.QueueSlot slot, out _))
             {
                 purchaseSequenceRunning = true;
                 targetBuilding = building;
@@ -1121,9 +1186,6 @@ public class CustomerBlood : MonoBehaviour
                 while (transitioningToCarry)
                     yield return null;
 
-                if (targetBuilding == building && currentQueueSlot == Building.QueueSlot.Counter)
-                    building.CompleteService(this);
-
                 currentQueueSlot = Building.QueueSlot.None;
 
                 yield return MoveToRoutine(branchPoint, false, null);
@@ -1138,6 +1200,7 @@ public class CustomerBlood : MonoBehaviour
             {
                 pendingPurchaseBuilding = null;
             }
+            purchaseBranchPoint = null;
         }
 
         if (canVisitSpecialBuilding &&
@@ -1210,7 +1273,8 @@ public class CustomerBlood : MonoBehaviour
 
     private bool IsInteractingWithBuilding(Building building)
     {
-        return targetBuilding == building || pendingPurchaseBuilding == building;
+        return pendingPurchaseBuilding == building ||
+            (targetBuilding == building && (purchaseSequenceRunning || currentQueueSlot != Building.QueueSlot.None));
     }
 
     private bool IsSpecialBuildingVisitApproachValid(SpecialBuilding specialBuilding, Path expectedPath)
@@ -1246,17 +1310,17 @@ public class CustomerBlood : MonoBehaviour
                 if (!IsSpecialBuildingVisitApproachValid(specialBuilding, expectedPath))
                     break;
 
+                if (TryPauseWalkingForSurprise())
+                {
+                    yield return waitForFixedUpdate;
+                    continue;
+                }
+
                 Vector3 moveTarget = GetCurrentMoveTargetPosition(fallbackWorldPosition);
                 if (Vector3.Distance(transform.position, moveTarget) <= 0.03f)
                 {
                     reachedDestination = true;
                     break;
-                }
-
-                if (TryPauseWalkingForSurprise())
-                {
-                    yield return waitForFixedUpdate;
-                    continue;
                 }
 
                 Vector3 next = Vector3.MoveTowards(transform.position, moveTarget, moveSpeed * Time.fixedDeltaTime);
@@ -1267,12 +1331,7 @@ public class CustomerBlood : MonoBehaviour
                     body.position = next;
                 ApplyWalkStretch();
                 UpdateSortingOrders();
-                if (!purchaseFinished)
-                    ApplyVisualState(VisualState.Walking);
-                else if (transitioningToCarry)
-                    ApplyVisualState(VisualState.ReceivingItem);
-                else
-                    ApplyVisualState(VisualState.CarryingItem);
+                ApplyMovementVisualState();
                 yield return waitForFixedUpdate;
             }
 
@@ -1362,7 +1421,13 @@ public class CustomerBlood : MonoBehaviour
                 continue;
 
             Building candidateBuilding = candidatePath.Building;
-            if (candidateBuilding == null || Random.value > candidateBuilding.GetPurchaseChance())
+            if (candidateBuilding == null)
+                continue;
+            if (cancelledPurchaseLocations != null &&
+                cancelledPurchaseLocations.TryGetValue(candidateBuilding, out int cancelledVersion) &&
+                cancelledVersion != candidateBuilding.RelocationVersion)
+                continue;
+            if (Random.value > candidateBuilding.GetPurchaseChance())
                 continue;
 
             Vector3 pathPoint = WithFixedZ(candidatePath.transform.position);
@@ -1496,7 +1561,6 @@ public class CustomerBlood : MonoBehaviour
         if (lift == null || !lift.TryGetConnectedWay(destinationSide, out Way destinationWay) || destinationWay == null)
             yield break;
 
-        returningToDespawn = true;
         currentWay = destinationWay;
         currentPath = null;
         targetBuilding = null;
@@ -1713,7 +1777,6 @@ public class CustomerBlood : MonoBehaviour
 
     private IEnumerator ExitSpecialBuildingViaInstalledWayAndDespawn(SpecialBuilding specialBuilding)
     {
-        returningToDespawn = true;
         if (specialBuilding == null || specialBuilding.CurrentPath == null)
         {
             targetSpecialBuilding = null;

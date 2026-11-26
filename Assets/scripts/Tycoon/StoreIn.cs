@@ -281,7 +281,12 @@ namespace Tycoon
         {
             if (packing || receipt == null || !receipt.IsFull || packingBox == null) return false;
             BoxIn inventory = ResolveInventory();
-            if (inventory == null || !inventory.TryReserve(out object token)) return false;
+            if (inventory == null) return false;
+            if (!inventory.TryReserve(out object token))
+            {
+                if (inventory.IsFull) DeliveryMotion.ShakeBlockedPack(packingBox.transform);
+                return false;
+            }
             DeliveryMotion.Reset(packingBox.transform);
             packing = true;
             reservedInventory = inventory;

@@ -80,7 +80,7 @@ SpriteRenderer:
   m_SortingLayer: 0
   m_SortingOrder: 210
   m_Sprite: {fileID: -1657706764079495842, guid: 41161b3de3b84440fbf324281cbd054a, type: 3}
-  m_Color: {r: 1, g: 1, b: 1, a: 1}
+  m_Color: {r: 1, g: 0.87058824, b: 0.7137255, a: 1}
   m_FlipX: 0
   m_FlipY: 0
   m_DrawMode: 0
@@ -700,7 +700,7 @@ SpriteRenderer:
   m_SortingLayer: 0
   m_SortingOrder: 50
   m_Sprite: {fileID: -4549825808785351204, guid: de66e599076874284bac09ed3a26f73e, type: 3}
-  m_Color: {r: 1, g: 1, b: 1, a: 1}
+  m_Color: {r: 1, g: 0.8675488, b: 0.7122642, a: 1}
   m_FlipX: 0
   m_FlipY: 0
   m_DrawMode: 0
@@ -1318,37 +1318,33 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Building
   slotId: 
+  requiredVillageLevel: 0
   level: 1
   isPlaced: 1
   isWorking: 1
-  currentSalary: 100
+  currentBoxStock: 100
   level1:
     buildingPrefab: {fileID: 3846869903867246653}
-    oxygenPrice: 10
+    purchaseOxygenCost: 10
     constructionTime: 3
-    totalSalaryCapacity: 100
-    salaryPrice30: 3
-    salaryPrice60: 6
-    salaryPrice100: 8
+    boxStockCapacity: 100
   level1BossPrefab: {fileID: 594829073977823523}
   level2:
     buildingPrefab: {fileID: 4272007508927989063}
-    oxygenPrice: 10
+    purchaseOxygenCost: 10
     constructionTime: 3
-    totalSalaryCapacity: 300
-    salaryPrice30: 6
-    salaryPrice60: 12
-    salaryPrice100: 17
+    boxStockCapacity: 300
   ownerLocalPosition: {x: 0.4, y: -0.83}
   ownerDefaultFacesRight: 1
   customerDefaultFacesRight: 0
   itemPrefab: {fileID: 3716049117376843147, guid: 461de6c0870464cdb9365e7dd5b085c1, type: 3}
   bossCustomerPointPrefab: {fileID: 3487105855751483603}
   customerPointPrefab: {fileID: 1878183670883910313}
-  oxygenValue: 5
-  level1WorkTickSeconds: 6
-  level2WorkTickSeconds: 3
-  customerSalaryCost: 2
+  villageScorePerTrade: 5
+  level1StockConsumptionIntervalSeconds: 6
+  level2StockConsumptionIntervalSeconds: 3
+  stockConsumedPerCustomer: 2
+  customerPointRequiredTag: CustomerPoint
   line1LocalX: -0.6
   line2LocalX: -1.2
   line1PointPrefab: {fileID: 8566942881850479760}
@@ -1357,13 +1353,12 @@ MonoBehaviour:
   ownerPatrolToPointPrefab: {fileID: 3273517342118879410}
   bottomAnchor: {fileID: 7064721596880710288}
   uiAnchor: {fileID: 4601396973427424954}
-  salaryControlledPrefabs:
+  stockControlledPrefabs:
   - {fileID: 1627851178180387076}
   - {fileID: 6084142183975395010}
-  customerPointRequiredTag: CustomerPoint
-  salaryStatusBar: {fileID: 1360875954697919459}
-  salaryStatusBarLevel1Anchor: {fileID: 2697945896889206359}
-  salaryStatusBarLevel2Anchor: {fileID: 5121867422932268275}
+  boxStockGauge: {fileID: 1360875954697919459}
+  boxStockGaugeLevel1Anchor: {fileID: 2697945896889206359}
+  boxStockGaugeLevel2Anchor: {fileID: 5121867422932268275}
 --- !u!61 &-8674012719184571069
 BoxCollider2D:
   m_ObjectHideFlags: 0
@@ -1612,6 +1607,10 @@ PrefabInstance:
       value: SmokeBread
       objectReference: {fileID: 0}
     - target: {fileID: 5598035493838117795, guid: a2c8a9abd95b9472eb1526d1af219817, type: 3}
+      propertyPath: m_Color.a
+      value: 0.5686275
+      objectReference: {fileID: 0}
+    - target: {fileID: 5598035493838117795, guid: a2c8a9abd95b9472eb1526d1af219817, type: 3}
       propertyPath: m_SortingOrder
       value: 29
       objectReference: {fileID: 0}
@@ -1684,6 +1683,10 @@ PrefabInstance:
     - target: {fileID: 3428539797474446917, guid: a2c8a9abd95b9472eb1526d1af219817, type: 3}
       propertyPath: m_Name
       value: SmokeBread (1)
+      objectReference: {fileID: 0}
+    - target: {fileID: 5598035493838117795, guid: a2c8a9abd95b9472eb1526d1af219817, type: 3}
+      propertyPath: m_Color.a
+      value: 0.5686275
       objectReference: {fileID: 0}
     - target: {fileID: 5598035493838117795, guid: a2c8a9abd95b9472eb1526d1af219817, type: 3}
       propertyPath: m_SortingOrder

@@ -111,6 +111,83 @@ public sealed class ExpressionFeedbackTests
         yield return null;
     }
 
+    [UnityTest]
+    public IEnumerator PooledPhaseRequiresAFreshBodyStartAndOnlyShowsOneEmojiPerUse()
+    {
+        var managerPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Arcade/StageManagerHard.prefab");
+        CollectionAssert.AllItemsAreUnique(managerPrefab.GetComponent<StageManager>().stage3PhasePrefabs);
+        var phasePrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Arcade/stage 3/stage 3-11.prefab");
+        var manager = new GameObject("Expression test phase pool").AddComponent<StageManager>();
+        Call(manager, "InitPools");
+        Vector3 spawnPosition = new Vector3(50f, 0f, 0f);
+        var phase = (GameObject)Call(manager, "GetFromPool", phasePrefab, spawnPosition);
+        Expression pooledExpression = phase.GetComponentInChildren<Expression>();
+        Assert.IsNotNull(pooledExpression);
+        Collider2D body = player.gameObject.AddComponent<BoxCollider2D>();
+        var hitbox = new GameObject("Attack hitbox").AddComponent<BoxCollider2D>();
+        hitbox.transform.SetParent(player.transform, false);
+
+        TouchBoundary(pooledExpression, "Start", hitbox);
+        TouchBoundary(pooledExpression, "End", body);
+        Assert.IsNull(ActiveEmoji, "An attack hitbox cannot arm the Expression.");
+        TouchBoundary(pooledExpression, "Start", body);
+        Assert.IsNull(ActiveEmoji);
+        Call(manager, "ReturnToPool", phasePrefab, phase);
+        Assert.AreSame(phase, Call(manager, "GetFromPool", phasePrefab, spawnPosition));
+        TouchBoundary(pooledExpression, "End", body);
+        Assert.IsNull(ActiveEmoji, "An unfinished attempt must not carry over to the next use.");
+
+        TouchBoundary(pooledExpression, "Start", body);
+        TouchBoundary(pooledExpression, "End", body);
+        ArcadePopup first = ActiveEmoji;
+        Assert.IsNotNull(first);
+        TouchBoundary(pooledExpression, "Start", body);
+        TouchBoundary(pooledExpression, "End", body);
+        Assert.AreSame(first, ActiveEmoji);
+
+        Call(manager, "ReturnToPool", phasePrefab, phase);
+        Assert.AreSame(phase, Call(manager, "GetFromPool", phasePrefab, spawnPosition));
+        TouchBoundary(pooledExpression, "End", body);
+        Assert.AreSame(first, ActiveEmoji);
+        TouchBoundary(pooledExpression, "Start", body);
+        TouchBoundary(pooledExpression, "End", body);
+        Assert.AreNotSame(first, ActiveEmoji);
+        Assert.IsFalse(first.gameObject.activeSelf);
+        yield return null;
+    }
+
+    [UnityTest]
+    public IEnumerator SpawnIntroTransferAndGameOverDoNotAwardExpressionEmojis()
+    {
+        Collider2D body = player.gameObject.AddComponent<BoxCollider2D>();
+        FieldInfo spawnIntro = typeof(Player).GetField("isSpawnIntroActive", Private);
+        FieldInfo machineGunTransfer = typeof(Player).GetField("isMachineGunTransferActive", Private);
+
+        spawnIntro.SetValue(player, true);
+        TouchBoundary(expression, "Start", body);
+        spawnIntro.SetValue(player, false);
+        TouchBoundary(expression, "End", body);
+        Assert.IsNull(ActiveEmoji);
+
+        TouchBoundary(expression, "Start", body);
+        machineGunTransfer.SetValue(player, true);
+        TouchBoundary(expression, "End", body);
+        machineGunTransfer.SetValue(player, false);
+        TouchBoundary(expression, "End", body);
+        Assert.IsNull(ActiveEmoji);
+
+        expression.gameObject.SetActive(false);
+        expression.gameObject.SetActive(true);
+        GameData data = new GameObject("Expression test game data").AddComponent<GameData>();
+        data.enabled = false;
+        TouchBoundary(expression, "Start", body);
+        data.gameOver = true;
+        TouchBoundary(expression, "End", body);
+        Assert.IsNull(ActiveEmoji);
+        Object.Destroy(data.gameObject);
+        yield return null;
+    }
+
     private ArcadePopup ActiveEmoji => (ArcadePopup)typeof(ArcadeFeedback)
         .GetField("activePlayerEmoji", Private).GetValue(feedback);
 
@@ -126,5 +203,11 @@ public sealed class ExpressionFeedbackTests
 
     private static void SetField(object target, string name, object value) => target.GetType()
         .GetField(name, Private).SetValue(target, value);
+
+    private static void TouchBoundary(Expression zone, string boundary, Collider2D collider) =>
+        Call(zone.transform.Find(boundary).GetComponent<ExpressionTrigger>(), "OnTriggerEnter2D", collider);
+
+    private static object Call(object target, string name, params object[] args) =>
+        target.GetType().GetMethod(name, Private).Invoke(target, args);
 }
 #endif

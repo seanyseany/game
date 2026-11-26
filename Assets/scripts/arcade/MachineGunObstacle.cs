@@ -98,13 +98,14 @@ public class MachineGunObstacle : MonoBehaviour, IReinitializable
         activeRuntime = null;
     }
 
-    private void StartSpawnRuntime(MachineGunObstacleRuntime.Config config)
+    internal static MachineGunObstacleRuntime StartSpawnRuntime(MachineGunObstacleRuntime.Config config)
     {
         StopActiveMachineGunSpawn();
         activeRuntime = MachineGunObstacleRuntime.Create(config);
+        return activeRuntime;
     }
 
-    private MachineGunObstacleRuntime.Config CreateRuntimeConfig()
+    internal MachineGunObstacleRuntime.Config CreateRuntimeConfig()
     {
         Vector3[] spawnPositions = machineGunSpawnWorldPositions != null
             ? (Vector3[])machineGunSpawnWorldPositions.Clone()
@@ -176,7 +177,8 @@ internal sealed class MachineGunObstacleRuntime : MonoBehaviour
     private Coroutine delayedStopRoutine;
     private Config config;
     private readonly HashSet<MachineGunLastSpawnNotifier> trackedObstacles = new HashSet<MachineGunLastSpawnNotifier>();
-    private bool spawnStopRequested;
+    private bool obstacleSpawnsFinished;
+    private bool cholesterolBombSpawnsFinished;
     private bool obstacleSpawnStopNotified;
 
     internal bool IsSpawnSequenceResolved => obstacleSpawnStopNotified;
@@ -192,14 +194,19 @@ internal sealed class MachineGunObstacleRuntime : MonoBehaviour
     internal void Begin(Config runtimeConfig)
     {
         config = runtimeConfig;
+        if (config.spawnPositions.Length == 0)
+        {
+            obstacleSpawnsFinished = true;
+            cholesterolBombSpawnsFinished = true;
+            EvaluateStopCompletion();
+            return;
+        }
+
+        cholesterolBombSpawnsFinished = config.cholesterolBombPrefab == null || config.cholesterolBombSpawnDelays.Length == 0;
         spawnRoutine = StartCoroutine(CoSpawnObstacles());
 
-        if (config.cholesterolBombPrefab != null &&
-            config.cholesterolBombSpawnDelays != null &&
-            config.cholesterolBombSpawnDelays.Length > 0)
-        {
+        if (!cholesterolBombSpawnsFinished)
             cholesterolBombRoutine = StartCoroutine(CoSpawnCholesterolBombs());
-        }
     }
 
     internal void StopSession()
@@ -229,10 +236,11 @@ internal sealed class MachineGunObstacleRuntime : MonoBehaviour
 
     internal void RequestStopSpawning()
     {
-        if (spawnStopRequested)
+        if (obstacleSpawnsFinished && cholesterolBombSpawnsFinished)
             return;
 
-        spawnStopRequested = true;
+        obstacleSpawnsFinished = true;
+        cholesterolBombSpawnsFinished = true;
 
         if (spawnRoutine != null)
         {
@@ -251,13 +259,6 @@ internal sealed class MachineGunObstacleRuntime : MonoBehaviour
 
     private IEnumerator CoSpawnObstacles()
     {
-        if (config.spawnPositions == null || config.spawnPositions.Length == 0)
-        {
-            spawnRoutine = null;
-            Destroy(gameObject);
-            yield break;
-        }
-
         float startDelay = Mathf.Max(0f, config.machineGunSpawnStartDelay);
         if (startDelay > 0f)
             yield return WaitForSecondsRespectingGameplayPause(startDelay);
@@ -265,7 +266,7 @@ internal sealed class MachineGunObstacleRuntime : MonoBehaviour
         float elapsed = 0f;
         bool spawnedAtLeastOnce = false;
 
-        while (!spawnStopRequested && (config.machineGunSpawnDuration <= 0f ? !spawnedAtLeastOnce : elapsed <= config.machineGunSpawnDuration))
+        while (!obstacleSpawnsFinished && (config.machineGunSpawnDuration <= 0f ? !spawnedAtLeastOnce : elapsed <= config.machineGunSpawnDuration))
         {
             if (IsGameplayTransformPaused())
             {
@@ -296,17 +297,12 @@ internal sealed class MachineGunObstacleRuntime : MonoBehaviour
         }
 
         spawnRoutine = null;
-        RequestStopSpawning();
+        obstacleSpawnsFinished = true;
+        EvaluateStopCompletion();
     }
 
     private IEnumerator CoSpawnCholesterolBombs()
     {
-        if (config.spawnPositions == null || config.spawnPositions.Length == 0)
-        {
-            cholesterolBombRoutine = null;
-            yield break;
-        }
-
         float previousDelay = 0f;
         for (int i = 0; i < config.cholesterolBombSpawnDelays.Length; i++)
         {
@@ -326,6 +322,8 @@ internal sealed class MachineGunObstacleRuntime : MonoBehaviour
         }
 
         cholesterolBombRoutine = null;
+        cholesterolBombSpawnsFinished = true;
+        EvaluateStopCompletion();
     }
 
     private void SpawnObstacle(Vector3 spawnPos)
@@ -403,7 +401,7 @@ internal sealed class MachineGunObstacleRuntime : MonoBehaviour
         if (notifier == null)
             notifier = spawned.AddComponent<MachineGunLastSpawnNotifier>();
 
-        notifier.Bind(HandleTrackedObstacleDestroyTriggered, HandleTrackedObstacleDisabled);
+        notifier.Bind(HandleTrackedObstacleCleared, HandleTrackedObstacleCleared);
         trackedObstacles.Add(notifier);
     }
 
@@ -418,36 +416,23 @@ internal sealed class MachineGunObstacleRuntime : MonoBehaviour
         trackedObstacles.Clear();
     }
 
-    private void HandleTrackedObstacleDestroyTriggered(MachineGunLastSpawnNotifier notifier)
+    private void HandleTrackedObstacleCleared(MachineGunLastSpawnNotifier notifier)
     {
         if (notifier != null)
             trackedObstacles.Remove(notifier);
-
-        EvaluateStopCompletion();
-    }
-
-    private void HandleTrackedObstacleDisabled(MachineGunLastSpawnNotifier notifier)
-    {
-        if (notifier != null)
-            trackedObstacles.Remove(notifier);
-
-        if (!spawnStopRequested)
-            return;
 
         EvaluateStopCompletion();
     }
 
     private void EvaluateStopCompletion()
     {
+        if (!obstacleSpawnsFinished || !cholesterolBombSpawnsFinished || obstacleSpawnStopNotified || delayedStopRoutine != null)
+            return;
+
         PruneInactiveTrackedObstacles();
 
-        if (trackedObstacles.Count > 0)
-            return;
-
-        if (delayedStopRoutine != null)
-            return;
-
-        delayedStopRoutine = StartCoroutine(CoNotifyObstacleSpawnStopDelayed());
+        if (trackedObstacles.Count == 0)
+            delayedStopRoutine = StartCoroutine(CoNotifyObstacleSpawnStopDelayed());
     }
 
     private void PruneInactiveTrackedObstacles()

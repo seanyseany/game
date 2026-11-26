@@ -585,6 +585,9 @@ public class Path : MonoBehaviour
         if (building == null)
             return;
 
+        if (building.transform.parent != transform)
+            building.PrepareForRelocation();
+
         buildingInstance = building;
         building.transform.SetParent(transform, false);
         building.AssignSlot(pathId);

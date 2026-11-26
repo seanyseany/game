@@ -675,37 +675,33 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Building
   slotId: 
+  requiredVillageLevel: 0
   level: 1
   isPlaced: 1
   isWorking: 1
-  currentSalary: 100
+  currentBoxStock: 100
   level1:
     buildingPrefab: {fileID: 28848309817208253}
-    oxygenPrice: 10
+    purchaseOxygenCost: 10
     constructionTime: 3
-    totalSalaryCapacity: 100
-    salaryPrice30: 3
-    salaryPrice60: 6
-    salaryPrice100: 8
+    boxStockCapacity: 100
   level1BossPrefab: {fileID: 1219140840851147412}
   level2:
     buildingPrefab: {fileID: 2078013904667260242}
-    oxygenPrice: 10
+    purchaseOxygenCost: 10
     constructionTime: 3
-    totalSalaryCapacity: 300
-    salaryPrice30: 6
-    salaryPrice60: 12
-    salaryPrice100: 17
+    boxStockCapacity: 300
   ownerLocalPosition: {x: -0.75, y: 0.78}
   ownerDefaultFacesRight: 0
   customerDefaultFacesRight: 1
   itemPrefab: {fileID: 8302010992810163763, guid: bc0a6395bb8e04ff89985df413fb86f4, type: 3}
   bossCustomerPointPrefab: {fileID: 3851732261221024266}
   customerPointPrefab: {fileID: 8812744835345057898}
-  oxygenValue: 5
-  level1WorkTickSeconds: 6
-  level2WorkTickSeconds: 3
-  customerSalaryCost: 2
+  villageScorePerTrade: 5
+  level1StockConsumptionIntervalSeconds: 6
+  level2StockConsumptionIntervalSeconds: 3
+  stockConsumedPerCustomer: 2
+  customerPointRequiredTag: CustomerPoint
   line1LocalX: -0.6
   line2LocalX: -1.2
   line1PointPrefab: {fileID: 7322164744461174494}
@@ -714,7 +710,7 @@ MonoBehaviour:
   ownerPatrolToPointPrefab: {fileID: 2031285366964412413}
   bottomAnchor: {fileID: 4868616995676669370}
   uiAnchor: {fileID: 8322574057597476234}
-  salaryControlledPrefabs:
+  stockControlledPrefabs:
   - {fileID: 3740425059647588486}
   - {fileID: 2931835380964370469}
   - {fileID: 1899952055420430889}
@@ -724,10 +720,9 @@ MonoBehaviour:
   - {fileID: 7427663727305754929}
   - {fileID: 4418463285910483674}
   - {fileID: 7828637930656445348}
-  customerPointRequiredTag: CustomerPoint
-  salaryStatusBar: {fileID: 3721738878806206591}
-  salaryStatusBarLevel1Anchor: {fileID: 3673011985200732119}
-  salaryStatusBarLevel2Anchor: {fileID: 1501023619923229092}
+  boxStockGauge: {fileID: 3721738878806206591}
+  boxStockGaugeLevel1Anchor: {fileID: 3673011985200732119}
+  boxStockGaugeLevel2Anchor: {fileID: 1501023619923229092}
 --- !u!61 &-681906597282931905
 BoxCollider2D:
   m_ObjectHideFlags: 0
@@ -1396,7 +1391,7 @@ SpriteRenderer:
   m_SortingLayer: 0
   m_SortingOrder: 220
   m_Sprite: {fileID: -4043258811748420571, guid: ff537b1cd928749c9927190bf4c280ad, type: 3}
-  m_Color: {r: 1, g: 1, b: 1, a: 1}
+  m_Color: {r: 1, g: 1, b: 1, a: 0.5686275}
   m_FlipX: 0
   m_FlipY: 0
   m_DrawMode: 0
@@ -2224,7 +2219,7 @@ SpriteRenderer:
   m_SortingLayer: 0
   m_SortingOrder: 91
   m_Sprite: {fileID: -4043258811748420571, guid: ff537b1cd928749c9927190bf4c280ad, type: 3}
-  m_Color: {r: 1, g: 1, b: 1, a: 1}
+  m_Color: {r: 1, g: 1, b: 1, a: 0.5686275}
   m_FlipX: 0
   m_FlipY: 0
   m_DrawMode: 0

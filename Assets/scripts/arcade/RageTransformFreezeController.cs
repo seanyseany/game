@@ -14,8 +14,6 @@ public class RageTransformFreezeController : MonoBehaviour
     private struct PlayerBodyState
     {
         public float gravityScale;
-        public Vector2 velocity;
-        public float angularVelocity;
         public RigidbodyConstraints2D constraints;
     }
 
@@ -76,6 +74,11 @@ public class RageTransformFreezeController : MonoBehaviour
             instance = null;
     }
 
+    private void OnDisable()
+    {
+        EndNow();
+    }
+
     public void Begin(Player player, float freezeDuration, float fadeInDuration = -1f, float fadeOutDuration = -1f)
     {
         if (player == null)
@@ -105,11 +108,11 @@ public class RageTransformFreezeController : MonoBehaviour
         RestoreFrozenState();
     }
 
-    public static void EndActivePause()
+    public static void EndActivePause(Player player = null)
     {
         // Scene cleanup must not create a new persistent controller.
         if (instance != null)
-            instance.EndNow();
+            instance.EndNow(player);
     }
 
     public static IEnumerator WaitForSecondsRespectingGameplayPause(float seconds)
@@ -221,8 +224,6 @@ public class RageTransformFreezeController : MonoBehaviour
         playerBodyState = new PlayerBodyState
         {
             gravityScale = player.rb.gravityScale,
-            velocity = player.rb.linearVelocity,
-            angularVelocity = player.rb.angularVelocity,
             constraints = player.rb.constraints
         };
         playerBodyStateCaptured = true;
@@ -238,10 +239,13 @@ public class RageTransformFreezeController : MonoBehaviour
         if (!playerBodyStateCaptured || activePlayer == null || activePlayer.rb == null)
             return;
 
-        activePlayer.rb.gravityScale = playerBodyState.gravityScale;
-        activePlayer.rb.linearVelocity = Vector2.zero;
-        activePlayer.rb.angularVelocity = 0f;
-        activePlayer.rb.constraints = playerBodyState.constraints;
+        Rigidbody2D body = activePlayer.rb;
+        body.gravityScale = activePlayer.GetGravityAfterRageTransform(playerBodyState.gravityScale);
+        body.constraints = playerBodyState.constraints;
+        body.linearVelocity = Vector2.zero;
+        body.angularVelocity = 0f;
+        if (body.simulated && body.bodyType == RigidbodyType2D.Dynamic)
+            body.WakeUp();
     }
 
     private void CachePauseHandlers()
