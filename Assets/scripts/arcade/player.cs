@@ -7,6 +7,9 @@ using UnityEngine.Serialization;
 public class Player : MonoBehaviour
 {
     private static readonly ProfilerMarker UpdateSample = new ProfilerMarker("Arcade.PlayerInput");
+    private static int nextItemBossAttackId;
+    // The effects from one attack share one hit per item boss.
+    private int itemBossAttackId;
 
     // Virtual context preserves the arcade controller and all serialized tuning in race slots.
     protected virtual bool UsesArcadeSystems => true;
@@ -16,7 +19,7 @@ public class Player : MonoBehaviour
     protected virtual bool ReadKey(KeyCode key) => Input.GetKey(key);
     protected virtual bool ReadKeyDown(KeyCode key) => Input.GetKeyDown(key);
     protected virtual bool ReadKeyUp(KeyCode key) => Input.GetKeyUp(key);
-    protected virtual void OnPlayerDied() => GameData.Instance?.TriggerGameOver();
+    protected virtual void OnPlayerDied() => GameData.Instance?.TriggerPlayerGameOver();
     protected virtual void OnStompStarted() { }
     protected virtual void OnObstacleContactStarted()
     {
@@ -126,6 +129,8 @@ public class Player : MonoBehaviour
     public string hitboxP1PoolTag = "PlayerHitboxP1";
     public string hitboxP3PoolTag = "PlayerHitboxP3";
     public string hitboxP5PoolTag = "PlayerHitboxP5";
+    private const string p1RageHitboxPoolTag = "PlayerRageHitboxP1";
+    private const string p3RageLandingHitboxPoolTag = "PlayerRageLandingHitboxP3";
     public string p2RageLaserPoolTag = "P2RageLaser";
     public string speedEffectPoolTag = "SpeedEffect";
     public string runningSmokePoolTag = "runningSmoke";
@@ -157,7 +162,9 @@ public class Player : MonoBehaviour
     private bool isRageMode = false;
     private float rageEndTime = 0f;
     [Header("Rage Prefabs")]
+    public GameObject p1RageHitboxPrefab;
     public GameObject p2RageLaserPrefab;   // Player2 분노 레이저
+    public GameObject p3RageLandingHitboxPrefab;
     public GameObject rage24SmokePrefab;
     public GameObject p4RageLightningPrefab; // Player4 분노 번개
     public GameObject rage1SmokePrefab;
@@ -269,6 +276,7 @@ public class Player : MonoBehaviour
     private Coroutine rangedFlyattackLatchRoutine;
     private Coroutine rageRangedGroundAttackRoutine;
     private Coroutine activeGroundAttackRoutine;
+    private bool p1RageFloorAttackQueued;
     private const float rangedFlyattackDuration = 0.5f;
     private Coroutine activeLandingRoutine;
     private const float rageRangedAttackAnimDuration = 0.5f;
@@ -313,6 +321,11 @@ public class Player : MonoBehaviour
     public bool isDead = false;
     private bool hasLanded = false;
     private bool isInvincible = false;
+    private const float HurtAnimationDuration = 0.5f;
+    private const float DamageProtectionDuration = 3f;
+    private Coroutine damageProtectionRoutine;
+    private Coroutine deathSlideRoutine;
+    private Vector3 positionBeforeDeath;
 
     private string currentAnim = "";
     private float cachedGravity = 1f;
@@ -973,6 +986,8 @@ public class Player : MonoBehaviour
                (currentAnim == "Attack" || IsAnimatorShowingLogicalState("Attack"));
     }
 
+    private bool IsP1RageOnFloor => isRageMode && CharacterType == T1 && lastGroundTag == "floor";
+
     private bool IsFlyattackStateActive()
     {
         return currentAnim == "Flyattack" || IsAnimatorShowingLogicalState("Flyattack");
@@ -1102,8 +1117,7 @@ public class Player : MonoBehaviour
     {
         if (activeGroundAttackRoutine != null)
         {
-            StopCoroutine(activeGroundAttackRoutine);
-            activeGroundAttackRoutine = null;
+            StopGroundedAttackRoutine();
             EndP3AttackPhysicsLock();
             isAttacking = false;
             attackStateStartTime = -999f;
@@ -1120,6 +1134,7 @@ public class Player : MonoBehaviour
 
     private void StopGroundedAttackRoutine()
     {
+        p1RageFloorAttackQueued = false;
         if (activeGroundAttackRoutine == null)
             return;
 
@@ -1940,34 +1955,44 @@ public class Player : MonoBehaviour
     {
         if (!isGrounded) yield break;
 
-        isAttacking = true;
-        isLanding = false;
-        hasLanded = false;
-        attackStateStartTime = Time.time;
-        ForceAnimationState("Base Attack", "Attack");
-        TriggerNormalFloorAttackShake();
-
-        var hb = SpawnHitboxFromPool(hitboxPrefabP1, hitboxP1PoolTag, transform.position);
-        if (hb != null)
+        do
         {
-            hb.transform.parent = transform;
-            AdjustHitboxIfRage(hb);
-            var hbComp = hb.GetComponent<Hitbox>();
-            if (hbComp) hbComp.damage = isRageMode ? 1 : stats.attack;
-            StartCoroutine(ActivateAndDestroyCollider(hb, 0f, Mathf.Max(0.05f, fireRecovery)));
+            p1RageFloorAttackQueued = false;
+            BeginItemBossAttack();
+            isAttacking = true;
+            isLanding = false;
+            hasLanded = false;
+            attackStateStartTime = Time.time;
+            ForceAnimationState("Base Attack", "Attack");
+            TriggerNormalFloorAttackShake();
+
+            var hb = SpawnMeleeHitbox(hitboxPrefabP1, hitboxP1PoolTag, p1RageHitboxPrefab, p1RageHitboxPoolTag);
+            if (hb != null)
+            {
+                hb.transform.parent = transform;
+                var hbComp = hb.GetComponent<Hitbox>();
+                if (hbComp) hbComp.damage = isRageMode ? 1 : stats.attack;
+                StartCoroutine(ActivateAndDestroyCollider(hb, 0f, Mathf.Max(0.05f, fireRecovery)));
+            }
+
+            SpawnSmokeEffect();
+
+            if (!IsP1RageOnFloor)
+                yield return new WaitForSeconds(fireRecovery);
+
+            yield return WaitForGroundAttackAnimationToFinish();
+            yield return ResolveGroundAttackEndTransition(T1);
         }
+        while (p1RageFloorAttackQueued && IsP1RageOnFloor && isGrounded && !isDead && !isTransformLock);
 
-        SpawnSmokeEffect();
-
-        yield return new WaitForSeconds(fireRecovery);
-        yield return WaitForGroundAttackAnimationToFinish();
-        yield return ResolveGroundAttackEndTransition(T1);
+        p1RageFloorAttackQueued = false;
     }
 
     private IEnumerator P5_GroundAttack()
     {
         if (!isGrounded) yield break;
 
+        BeginItemBossAttack();
         isAttacking = true;
         isLanding = false;
         hasLanded = false;
@@ -1975,18 +2000,21 @@ public class Player : MonoBehaviour
         ForceAnimationState("Base Attack", "Attack");
         TriggerNormalFloorAttackShake();
 
-        var hb = SpawnHitboxFromPool(hitboxPrefabP5, hitboxP5PoolTag, transform.position);
-        if (hb != null)
-        {
-            hb.transform.parent = transform;
-            AdjustHitboxIfRage(hb);
-            var hbComp = hb.GetComponent<Hitbox>();
-            if (hbComp) hbComp.damage = stats.attack;
-            StartCoroutine(ActivateAndDestroyCollider(hb, 0f, Mathf.Max(0.05f, fireRecovery)));
-        }
-
         if (isRageMode)
+        {
             SpawnSmokeEffect();
+        }
+        else
+        {
+            var hb = SpawnHitboxFromPool(hitboxPrefabP5, hitboxP5PoolTag, transform.position);
+            if (hb != null)
+            {
+                hb.transform.parent = transform;
+                var hbComp = hb.GetComponent<Hitbox>();
+                if (hbComp) hbComp.damage = stats.attack;
+                StartCoroutine(ActivateAndDestroyCollider(hb, 0f, Mathf.Max(0.05f, fireRecovery)));
+            }
+        }
 
         yield return WaitForGroundAttackAnimationToFinish();
         yield return ResolveGroundAttackEndTransition(T5);
@@ -2061,6 +2089,12 @@ public class Player : MonoBehaviour
         {
             if (isGrounded)
             {
+                if (IsP1RageOnFloor && activeGroundAttackRoutine != null)
+                {
+                    p1RageFloorAttackQueued = true;
+                    return;
+                }
+
                 StopLandingRoutine();
                 isLanding = false;
                 hasLanded = false;
@@ -2089,6 +2123,7 @@ public class Player : MonoBehaviour
     private IEnumerator P1_AirStomp()
     {
         if (isGrounded) yield break;
+        BeginItemBossAttack();
         StopGroundedAttackRoutine();
         StopLandingRoutine();
         isLanding = false;
@@ -2109,6 +2144,7 @@ public class Player : MonoBehaviour
     private IEnumerator P5_AirStomp()
     {
         if (isGrounded) yield break;
+        BeginItemBossAttack();
         StopGroundedAttackRoutine();
         StopLandingRoutine();
         isLanding = false;
@@ -2151,7 +2187,6 @@ public class Player : MonoBehaviour
     private void SpawnSmokeEffect()
     {
         GameObject prefab = null;
-        float scale = 1f;
         string tag = smokePoolTag;
 
         bool hasGround = TryGetAttackSmokeGroundSurface(out _, out string resolvedGroundTag);
@@ -2176,7 +2211,7 @@ public class Player : MonoBehaviour
                     if (onFloor && (rageAttackSmokePrefab != null || rageAttackSmokePrefabSecondary != null))
                     {
                         Vector3 ragePos = GetAttackSmokeSpawnPosition();
-                        SpawnP5RageAttackSmokes(ragePos, 4f);
+                        SpawnP5RageAttackSmokes(ragePos);
                         return;
                     }
                     break;
@@ -2208,7 +2243,7 @@ public class Player : MonoBehaviour
 
         if (!prefab) return;
         Vector3 pos = GetAttackSmokeSpawnPosition();
-        SpawnSmokeFromPrefab(prefab, pos, tag, scale);
+        SpawnSmokeFromPrefab(prefab, pos, tag);
 
         if (isRageMode && selectedType == T1 && prefab == rage1SmokePrefab)
             TriggerReducedRageSmokeShake();
@@ -2294,6 +2329,7 @@ public class Player : MonoBehaviour
     private IEnumerator P3_AirStomp(bool chainedAttack = false)
     {
         if (isRageMode || isAttacking) yield break;
+        BeginItemBossAttack();
         CameraShakeManager.ShakePlayerAttack(T3, rage: false);
         p3NormalAttackQueued = false;
         isAttacking = true;
@@ -2423,7 +2459,10 @@ public class Player : MonoBehaviour
             yield break;
         }
 
-        ChangeAnimation("Land");
+        if (!spawnLandingSmoke && IsP1RageOnFloor)
+            ForceAnimationState("Base Land", "Land");
+        else
+            ChangeAnimation("Land");
         bool landedOnFloor = (lastGroundTag == "floor");
         bool landedOnPlatform = (lastGroundTag == "platform");
 
@@ -2432,11 +2471,10 @@ public class Player : MonoBehaviour
         if (spawnLandingSmoke && isRageMode)
         {
             // Rage 전용 히트박스
-            var hb = SpawnHitboxFromPool(hitboxPrefabP1, hitboxP1PoolTag, transform.position);
+            var hb = SpawnHitboxFromPool(p1RageHitboxPrefab, p1RageHitboxPoolTag, transform.position);
             if (hb != null)
             {
                 hb.transform.parent = transform;
-                AdjustHitboxIfRage(hb);
                 var hbComp = hb.GetComponent<Hitbox>();
                 if (hbComp) hbComp.damage = 1;
                 StartCoroutine(ActivateAndDestroyCollider(hb, 0f, 0.2f));
@@ -2499,11 +2537,10 @@ public class Player : MonoBehaviour
         ChangeAnimation("Land");
         bool landedOnFloor = (lastGroundTag == "floor");
 
-        var hb = SpawnHitboxFromPool(hitboxPrefabP3, hitboxP3PoolTag, transform.position);
+        var hb = SpawnMeleeHitbox(hitboxPrefabP3, hitboxP3PoolTag, p3RageLandingHitboxPrefab, p3RageLandingHitboxPoolTag);
         if (hb != null)
         {
             hb.transform.parent = transform;
-            AdjustHitboxIfRage(hb);
 
             var hbComp = hb.GetComponent<Hitbox>();
             if (hbComp) hbComp.damage = stats.attack;
@@ -2555,31 +2592,21 @@ public class Player : MonoBehaviour
         }
 
         ChangeAnimation("Land");
-        bool landedOnFloor = (lastGroundTag == "floor");
-        bool landedOnPlatform = (lastGroundTag == "platform");
-
         if (shakeOnFloor) TriggerNormalFloorAttackShake();
 
-        var hb = SpawnHitboxFromPool(hitboxPrefabP5, hitboxP5PoolTag, transform.position);
-        if (hb != null)
+        if (!isRageMode)
         {
-            hb.transform.parent = transform;
-            AdjustHitboxIfRage(hb);
-
-            var hbComp = hb.GetComponent<Hitbox>();
-            if (hbComp) hbComp.damage = stats.attack;
+            var hb = SpawnHitboxFromPool(hitboxPrefabP5, hitboxP5PoolTag, transform.position);
+            if (hb != null)
+            {
+                hb.transform.parent = transform;
+                var hbComp = hb.GetComponent<Hitbox>();
+                if (hbComp) hbComp.damage = stats.attack;
+            }
         }
 
-        // Rage floor impacts emit both attack smokes at the configured 4x scale.
-        if (spawnLandingSmoke && landedOnFloor && isRageMode && isGrounded)
-        {
-            Vector3 pos = GetAttackSmokeSpawnPosition();
-            SpawnP5RageAttackSmokes(pos, 4f);
-        }
-        else if (spawnLandingSmoke)
-        {
-            SpawnSmokeEffect(); // 일반 연기
-        }
+        if (spawnLandingSmoke)
+            SpawnSmokeEffect();
 
         yield return new WaitForSeconds(landDuration * 2f);
         if (isTransformLock || currentAnim == "Transform")
@@ -2804,7 +2831,10 @@ public class Player : MonoBehaviour
 
     private void OnDisable()
     {
+        StopGroundedAttackRoutine();
         if (isTransformLock) EndRageTransform();
+        StopDeathSlide();
+        StopDamageProtection();
         RestoreSpawnIntroBodyType();
         ResetSpeedPhasePresentation();
         StopRageSpeedEffect(despawnExisting: true);
@@ -2984,6 +3014,7 @@ public class Player : MonoBehaviour
     {
         if (isDead) return;
         isDead = true;
+        positionBeforeDeath = transform.position;
         if (isTransformLock) EndRageTransform();
         EndP3AttackPhysicsLock();
         ClearP2RageLaserReference();
@@ -2993,12 +3024,18 @@ public class Player : MonoBehaviour
         ChangeAnimation("Die");
         OnPlayerDied();
 
+        if (UsesArcadeSystems && GameData.Instance != null && GameData.Instance.CanContinueWithAd)
+        {
+            StopAllCoroutines();
+            isAttacking = false;
+        }
+
         rb.simulated = false;
 
         var col = GetComponent<Collider2D>();
         if (col) col.enabled = false;
 
-        StartCoroutine(SlideToDeathY());
+        deathSlideRoutine = StartCoroutine(SlideToDeathY());
     }
 
     private IEnumerator SlideToDeathY()
@@ -3017,6 +3054,55 @@ public class Player : MonoBehaviour
             yield return null;
         }
         transform.position = end;
+        deathSlideRoutine = null;
+    }
+
+    private void StopDeathSlide()
+    {
+        if (deathSlideRoutine != null)
+        {
+            StopCoroutine(deathSlideRoutine);
+            deathSlideRoutine = null;
+        }
+    }
+
+    internal bool TryReviveAfterDeath()
+    {
+        if (!UsesArcadeSystems || !isActiveAndEnabled || !isDead || lives > 0)
+            return false;
+
+        StopDeathSlide();
+        StopGroundedAttackRoutine();
+        StopLandingRoutine();
+        StopRangedFlyattackLatch();
+        StopRageRangedGroundAttackTimer();
+        ResetSpeedPhasePresentation();
+        isAttacking = isLanding = hasLanded = attackQueued = p3NormalAttackQueued = false;
+        isInHurtWindow = false;
+        resumeStompAttackAfterJumpObstacle = false;
+        obstacleTouchCount = 0;
+        activeHazardContactIds.Clear();
+        activeEscalatorContacts.Clear();
+
+        isDead = false;
+        lives = 1;
+        StartDamageProtection(0f);
+        RefreshLivesUI();
+
+        transform.position = new Vector3(gameplayX, positionBeforeDeath.y, positionBeforeDeath.z);
+        rb.simulated = true;
+        rb.gravityScale = cachedGravity;
+        rb.linearVelocity = Vector2.zero;
+        if (bodyCollider != null) bodyCollider.enabled = true;
+        Physics2D.SyncTransforms();
+
+        lastGroundCol = null;
+        lastGroundTag = null;
+        ungroundedCandidateTime = -999f;
+        isGrounded = RefreshGroundSurfaceFromProbe();
+        jumpedThisAirborne = !isGrounded;
+        ApplyLocomotionAnimation();
+        return true;
     }
 
 
@@ -3065,7 +3151,6 @@ public class Player : MonoBehaviour
         if (lives <= 0)
         {
             Die();
-            if (UsesArcadeSystems && GameData.Instance != null) GameData.Instance.gameOver = true;
         }
         else
         {
@@ -3096,71 +3181,10 @@ public class Player : MonoBehaviour
         return true;
     }
 
-    private void AdjustHitboxIfRage(GameObject hb)
-    {
-        if (!isRageMode || hb == null) return;
-
-        var box = hb.GetComponent<BoxCollider2D>();
-        var capsule = hb.GetComponent<CapsuleCollider2D>();
-        if (box == null && capsule == null) return;
-
-        int t = (HasCharacterContext) ? CharacterType : 0;
-        Vector2 size = box != null ? box.size : capsule.size;
-        Vector2 offset = box != null ? box.offset : capsule.offset;
-
-        if (CharacterType == 5)
-        {
-            float extraX5 = 12f;
-            float extraY5 = 20f;
-
-            size = new Vector2(size.x + extraX5, size.y + extraY5);
-            offset = new Vector2(offset.x + extraX5 * 0.5f, offset.y);
-        }
-        else if (CharacterType == 1)
-        {
-            float extraX5 = 12f;
-            float extraY5 = 8f;
-
-            size = new Vector2(size.x + extraX5, size.y + extraY5);
-            offset = new Vector2(offset.x + extraX5 * 0.5f, offset.y);
-        }
-        else if (CharacterType == 3)
-        {
-            // Player3 Rage는 프리팹 자체 콜라이더 크기를 그대로 사용한다.
-        }
-        else
-        {
-            float extraX = 10f;
-            float extraY = 2f;
-
-            size = new Vector2(size.x + extraX, size.y + extraY);
-            offset = new Vector2(offset.x + extraX * 0.5f, offset.y);
-        }
-
-        if (t == 1 || t == 5)
-        {
-            const float extraRightXP15 = 1.2f;
-            size = new Vector2(size.x + extraRightXP15, size.y);
-            offset = new Vector2(offset.x + extraRightXP15 * 0.5f, offset.y);
-        }
-
-        if (box != null)
-        {
-            box.size = size;
-            box.offset = offset;
-        }
-
-        if (capsule != null)
-        {
-            capsule.size = size;
-            capsule.offset = offset;
-        }
-    }
-
-
     // Player2 Rage 전용
     private IEnumerator P2_RageAttack()
     {
+        BeginItemBossAttack();
         bool airborneAttack = !isGrounded;
         isAttacking = true;
         attackStateStartTime = Time.time;
@@ -3214,6 +3238,7 @@ public class Player : MonoBehaviour
     
     private IEnumerator P3_RageAttack()
     {
+        BeginItemBossAttack();
         bool groundedAttack = ShouldUseRageRangedGroundAttack();
         PlayRageRangedAttackAnimation(groundedAttack);
 
@@ -3235,6 +3260,7 @@ public class Player : MonoBehaviour
     // ===================== Player4 Rage: 직선 =====================
     private IEnumerator P4_RageAttack()
     {
+        BeginItemBossAttack();
         bool groundedAttack = ShouldUseRageRangedGroundAttack();
         PlayRageRangedAttackAnimation(groundedAttack);
 
@@ -3423,7 +3449,7 @@ public class Player : MonoBehaviour
         if (rageTransformHitbox != null)
         {
             rageTransformHitbox.damage = stats.attack;
-            rageTransformHitbox.SetOwner(this);
+            rageTransformHitbox.SetOwner(this, countsAsAttack: false);
         }
         rageTransformColliderObj.SetActive(true);
 
@@ -3664,6 +3690,8 @@ public class Player : MonoBehaviour
 
     public void ResetPlayer()
     {
+        StopDeathSlide();
+        StopDamageProtection();
         EndRageTransform();
         ResetSpeedPhasePresentation();
         activeEscalatorContacts.Clear();
@@ -3681,8 +3709,11 @@ public class Player : MonoBehaviour
         StopRageSpeedEffect(despawnExisting: true);
         SetAttachedRageSmokesActive(false);
         ClearRageTransformSmokes();
+        if (ObjectPool.Instance != null && !string.IsNullOrEmpty(rageAttackSmokePoolTag))
+            ObjectPool.Instance.ReturnAllActive(rageAttackSmokePoolTag);
         UpdateJumpParticleEmission("Walk");
         EndP3AttackPhysicsLock();
+        StopGroundedAttackRoutine();
         StopLandingRoutine();
         isAttacking = false;
         isLanding = false;
@@ -3691,7 +3722,6 @@ public class Player : MonoBehaviour
         attackQueued = false;
         p3NormalAttackQueued = false;
         blockJumpUntilReleaseAfterMachineGunTransfer = false;
-        isInvincible = false;
         obstacleTouchCount = 0;
         activeHazardContactIds.Clear();
         cachedObstacleTypes.Clear();
@@ -4175,9 +4205,7 @@ public class Player : MonoBehaviour
     {
         if (isRageMode || isInvincible) yield break;
 
-        // 1) 무적 시작
-        isInvincible = true;
-        StartCoroutine(ResetInvincibleAfterDelay());
+        StartDamageProtection(HurtAnimationDuration);
         
 
         isInHurtWindow = true;
@@ -4186,9 +4214,8 @@ public class Player : MonoBehaviour
         SpawnBloodFx();
 
         // 3) Hurt 애니메이션을 0.5초 동안만 유지
-        yield return new WaitForSeconds(0.5f);
+        yield return new WaitForSeconds(HurtAnimationDuration);
         isInHurtWindow = false;
-        StartCoroutine(InvincibleAlphaAfterHurt(2.5f));
 
         if (currentAnim != "Hurt" && !IsAnimatorShowingLogicalState("Hurt"))
             yield break;
@@ -4231,27 +4258,41 @@ public class Player : MonoBehaviour
         Destroy(fx, 1.5f);
     }
 
-    private IEnumerator InvincibleAlphaAfterHurt(float remainDuration)
+    private void StartDamageProtection(float blinkDelay)
     {
-        float elapsed = 0f;
-        bool toggle = false;
+        StopDamageProtection();
+        isInvincible = true;
+        damageProtectionRoutine = StartCoroutine(CoDamageProtection(blinkDelay));
+    }
 
-        while (elapsed < remainDuration)
+    private void StopDamageProtection()
+    {
+        if (damageProtectionRoutine != null)
         {
-            toggle = !toggle;
-            SetTransparent(toggle); // true=반투명, false=불투명
-
-            yield return new WaitForSeconds(0.1f);
-            elapsed += 0.1f;
+            StopCoroutine(damageProtectionRoutine);
+            damageProtectionRoutine = null;
         }
-
-        // 종료 시 원래대로
+        isInvincible = false;
         SetTransparent(false);
     }
-    private IEnumerator ResetInvincibleAfterDelay()
+
+    private IEnumerator CoDamageProtection(float blinkDelay)
     {
-        yield return new WaitForSeconds(3f);
+        float endTime = Time.time + DamageProtectionDuration;
+        if (blinkDelay > 0f)
+            yield return new WaitForSeconds(blinkDelay);
+
+        bool transparent = true;
+        while (Time.time < endTime)
+        {
+            SetTransparent(transparent);
+            transparent = !transparent;
+            yield return new WaitForSeconds(Mathf.Min(0.1f, endTime - Time.time));
+        }
+
+        SetTransparent(false);
         isInvincible = false;
+        damageProtectionRoutine = null;
     }
     private void SetTransparent(bool enable)
     {
@@ -4692,28 +4733,25 @@ public class Player : MonoBehaviour
         return tag;
     }
 
-    private void SpawnP5RageAttackSmokes(Vector3 pos, float scale = 4f)
+    private void SpawnP5RageAttackSmokes(Vector3 pos)
     {
-        bool spawnedAny = false;
-
-        if (rageAttackSmokePrefab != null)
+        GameObject primary = SpawnSmokeFromPrefab(rageAttackSmokePrefab, pos, rageAttackSmokePoolTag);
+        if (primary != null && primary.TryGetComponent<Hitbox>(out var hitbox))
         {
-            SpawnSmokeFromPrefab(rageAttackSmokePrefab, pos, rageAttackSmokePoolTag, scale);
-            spawnedAny = true;
+            hitbox.damage = stats.attack;
+            hitbox.SetOwner(this);
+            hitbox.ItemBossAttackId = itemBossAttackId;
         }
 
-        if (rageAttackSmokePrefabSecondary == null)
-        {
-            if (spawnedAny)
-                TriggerReducedRageSmokeShake();
-            return;
-        }
+        GameObject secondary = rageAttackSmokePrefabSecondary != rageAttackSmokePrefab
+            ? SpawnSmokeFromPrefab(rageAttackSmokePrefabSecondary, pos, rageAttackSmokePoolTagSecondary)
+            : null;
 
-        SpawnSmokeFromPrefab(rageAttackSmokePrefabSecondary, pos, rageAttackSmokePoolTagSecondary, scale);
-        TriggerReducedRageSmokeShake();
+        if (primary != null || secondary != null)
+            TriggerReducedRageSmokeShake();
     }
 
-    private GameObject SpawnSmokeFromPrefab(GameObject prefab, Vector3 pos, string poolTag, float scaleMult = 1f)
+    private GameObject SpawnSmokeFromPrefab(GameObject prefab, Vector3 pos, string poolTag)
     {
         bool fromPool;
         var go = SpawnWithPool(prefab, poolTag, pos, Quaternion.identity, out fromPool, 8);
@@ -4721,7 +4759,7 @@ public class Player : MonoBehaviour
 
         go.transform.position = new Vector3(pos.x, pos.y, -0.5f);
         go.transform.rotation = Quaternion.identity;
-        go.transform.localScale = prefab.transform.localScale * Mathf.Max(0.01f, scaleMult);
+        go.transform.localScale = prefab.transform.localScale;
 
         var mover = go.GetComponent<SmokeMover>();
         if (mover != null)
@@ -4762,12 +4800,16 @@ public class Player : MonoBehaviour
         onSpawned?.Invoke(spawned, fromPool);
         var lightning = spawned.GetComponent<ZigzagLightning>();
         if (lightning != null)
+        {
+            lightning.SetOwner(this);
+            lightning.ItemBossAttackId = itemBossAttackId;
             lightning.PlayAttackAnimation(nextAnimationIsSecond);
+        }
         nextAnimationIsSecond = !nextAnimationIsSecond;
         return true;
     }
 
-    private GameObject SpawnP3RageSmokeInstance(Vector3 pos, float scaleMult = 1f)
+    private GameObject SpawnP3RageSmokeInstance(Vector3 pos)
     {
         if (rage3SmokePrefab == null)
             return null;
@@ -4775,10 +4817,6 @@ public class Player : MonoBehaviour
         var go = Instantiate(rage3SmokePrefab, pos, Quaternion.identity);
         if (go == null)
             return null;
-
-        go.transform.position = new Vector3(pos.x, pos.y, -0.5f);
-        go.transform.rotation = Quaternion.identity;
-        go.transform.localScale = rage3SmokePrefab.transform.localScale * Mathf.Max(0.01f, scaleMult);
 
         var mover = go.GetComponent<SmokeMover>();
         if (mover != null)
@@ -4790,6 +4828,8 @@ public class Player : MonoBehaviour
         if (zig != null)
         {
             zig.ConfigurePooling(false, string.Empty);
+            zig.SetOwner(this);
+            zig.ItemBossAttackId = itemBossAttackId;
 
             float clipLength = GetPrimaryAnimatorClipLength(go);
             if (clipLength > zig.life)
@@ -5088,6 +5128,15 @@ public class Player : MonoBehaviour
         }
     }
 
+    private void BeginItemBossAttack() => itemBossAttackId = isRageMode ? ++nextItemBossAttackId : 0;
+
+    private GameObject SpawnMeleeHitbox(GameObject normalPrefab, string normalTag, GameObject ragePrefab, string rageTag)
+    {
+        return isRageMode
+            ? SpawnHitboxFromPool(ragePrefab, rageTag, transform.position)
+            : SpawnHitboxFromPool(normalPrefab, normalTag, transform.position);
+    }
+
     protected GameObject SpawnHitboxFromPool(GameObject prefab, string tag, Vector3 pos)
     {
         bool fromPool;
@@ -5097,42 +5146,19 @@ public class Player : MonoBehaviour
         go.transform.position = pos;
         go.transform.rotation = Quaternion.identity;
         go.transform.localScale = prefab.transform.localScale;
-        ResetHitboxColliderToPrefab(go, prefab);
+        var collider = go.GetComponent<Collider2D>();
+        if (collider != null && prefab.TryGetComponent<Collider2D>(out var prefabCollider))
+            collider.enabled = prefabCollider.enabled;
 
         var hb = go.GetComponent<Hitbox>();
         if (hb != null)
         {
             hb.ConfigurePooling(fromPool, tag);
             hb.SetOwner(this);
+            hb.ItemBossAttackId = itemBossAttackId;
         }
 
         return go;
-    }
-
-    private void ResetHitboxColliderToPrefab(GameObject instance, GameObject prefab)
-    {
-        if (instance == null || prefab == null) return;
-
-        var instanceBox = instance.GetComponent<BoxCollider2D>();
-        var prefabBox = prefab.GetComponent<BoxCollider2D>();
-        if (instanceBox != null && prefabBox != null)
-        {
-            instanceBox.size = prefabBox.size;
-            instanceBox.offset = prefabBox.offset;
-            instanceBox.enabled = prefabBox.enabled;
-            instanceBox.isTrigger = prefabBox.isTrigger;
-        }
-
-        var instanceCapsule = instance.GetComponent<CapsuleCollider2D>();
-        var prefabCapsule = prefab.GetComponent<CapsuleCollider2D>();
-        if (instanceCapsule != null && prefabCapsule != null)
-        {
-            instanceCapsule.size = prefabCapsule.size;
-            instanceCapsule.offset = prefabCapsule.offset;
-            instanceCapsule.direction = prefabCapsule.direction;
-            instanceCapsule.enabled = prefabCapsule.enabled;
-            instanceCapsule.isTrigger = prefabCapsule.isTrigger;
-        }
     }
 
     private void SetupRageTransformCollider()
@@ -5151,7 +5177,7 @@ public class Player : MonoBehaviour
         rageTransformHitbox.lifeTime = 0.5f;
         rageTransformHitbox.ConfigurePooling(false, "");
         rageTransformHitbox.SetAutoDespawnOnEnable(false);
-        rageTransformHitbox.SetOwner(this);
+        rageTransformHitbox.SetOwner(this, countsAsAttack: false);
 
         rageTransformColliderObj.SetActive(false);
     }
@@ -5300,6 +5326,8 @@ public class Player : MonoBehaviour
         PrewarmPool(hitboxP1PoolTag, hitboxPrefabP1, 12);
         PrewarmPool(hitboxP3PoolTag, hitboxPrefabP3, 12);
         PrewarmPool(hitboxP5PoolTag, hitboxPrefabP5, 12);
+        PrewarmPool(p1RageHitboxPoolTag, p1RageHitboxPrefab, 8);
+        PrewarmPool(p3RageLandingHitboxPoolTag, p3RageLandingHitboxPrefab, 8);
         PrewarmPool(p2RageLaserPoolTag, p2RageLaserPrefab, 6);
 
         PrewarmPool(p2ProjectileSmokePoolTag, smokeEffectPrefab, 12);
@@ -5335,6 +5363,7 @@ public class Player : MonoBehaviour
     private void PrewarmPool(string tag, GameObject prefab, int size)
     {
         if (!UsesArcadeSystems && (tag == p4RageLightningPoolTag || tag == p2RageLaserPoolTag ||
+            tag == p1RageHitboxPoolTag || tag == p3RageLandingHitboxPoolTag ||
             tag == rage24SmokePoolTag || tag == rage1SmokePoolTag || tag == rage3SmokePoolTag ||
             tag == rageSmokePoolTag || tag == rageSmokePoolTagSecondary ||
             tag == rageAttackSmokePoolTag || tag == rageAttackSmokePoolTagSecondary || tag == speedEffectPoolTag)) return;

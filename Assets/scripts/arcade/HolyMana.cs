@@ -39,6 +39,7 @@ public class holyMana : MonoBehaviour, IReinitializable
     {
         if (collected) return;
         collected = true;
+        ItemBossDrop.BeginPickup(this);
 
         if (col != null) col.enabled = false;
 
@@ -62,6 +63,9 @@ public class holyMana : MonoBehaviour, IReinitializable
         }
 
         sr.color = new Color(startColor.r, startColor.g, startColor.b, 0f);
+
+        if (ItemBossDrop.TryReturnReward(this))
+            yield break;
 
         // holyMana는 풀링 없어도 되고 있어도 됨
         if (ObjectPool.Instance != null && ObjectPool.Instance.HasPool("HolyMana"))

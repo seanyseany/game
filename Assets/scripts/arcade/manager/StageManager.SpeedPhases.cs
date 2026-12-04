@@ -19,9 +19,6 @@ public partial class StageManager
     private bool waitingForSpeedPhaseStart;
     private bool waitingForSpeedPhaseEnd;
     private bool forceNormalPhaseAfterSpeedPhase;
-    private speedPhases interruptedSpeedPhaseSettings;
-    private int normalPhasesBeforeSpeedRestart;
-    private PhaseInfo currentSpeedRecoveryNormalPhase;
     private int deferredSpeedPhaseBossStage;
     private readonly List<GameObject> speedPhaseCandidates = new List<GameObject>();
     private readonly List<GameObject> speedPhaseBag = new List<GameObject>();
@@ -85,7 +82,7 @@ public partial class StageManager
         waitingForSpeedPhaseEnd = false;
         speedPhaseBag.Clear();
         forceNormalPhaseAfterSpeedPhase = false;
-        currentSpeedPhase = SpawnSelectedPhase(settings.startPhasePrefab, GetCurrentPhaseStage(), false, false, false, true);
+        currentSpeedPhase = SpawnSelectedPhase(settings.startPhasePrefab, GetCurrentPhaseStage(), false, false, isSpeedPhaseSpawn: true);
 
         // The whole special sequence occupies one ordinary stage slot.
         if (countTowardPhaseProgress)
@@ -116,12 +113,15 @@ public partial class StageManager
         GameObject prefab = speedPhaseBag[index];
         speedPhaseBag.RemoveAt(index);
         speedPhasesRemaining--;
-        currentSpeedPhase = SpawnSelectedPhase(prefab, GetCurrentPhaseStage(), false, false, false, true);
+        currentSpeedPhase = SpawnSelectedPhase(prefab, GetCurrentPhaseStage(), false, false, isSpeedPhaseSpawn: true);
     }
 
     private void AdvanceSpeedPhaseSequence()
     {
         if (!IsSpeedPhaseSequenceActive || currentSpeedPhase == null || !currentSpeedPhase.passedEndTrigger)
+            return;
+
+        if (!waitingForSpeedPhaseEnd && !TryBeginPhaseSpawn())
             return;
 
         bool starting = waitingForSpeedPhaseStart;
@@ -146,7 +146,7 @@ public partial class StageManager
         {
             waitingForSpeedPhaseEnd = true;
             currentSpeedPhase = SpawnSelectedPhase(activeSpeedPhaseSettings.endPhasePrefab,
-                GetCurrentPhaseStage(), false, false, false, true);
+                GetCurrentPhaseStage(), false, false, isSpeedPhaseSpawn: true);
             return;
         }
 
@@ -239,48 +239,9 @@ public partial class StageManager
             player.NotifySpeedPhaseCompleted();
     }
 
-    private void InterruptSpeedPhaseSequenceForRage()
-    {
-        speedPhaseExitHoldRemaining = 0f;
-        if (IsSpeedPhaseSequenceActive)
-            interruptedSpeedPhaseSettings = activeSpeedPhaseSettings;
-        if (interruptedSpeedPhaseSettings != null)
-            normalPhasesBeforeSpeedRestart = 2;
-        currentSpeedRecoveryNormalPhase = null;
-        StopSpeedPhaseEffects();
-        ResetSpeedPhaseSequenceState();
-    }
-
-    private void SpawnSpeedPhaseRecovery()
-    {
-        // Only the current recovery phase's detector may advance this flow.
-        if (currentSpeedRecoveryNormalPhase != null && !currentSpeedRecoveryNormalPhase.passedEndTrigger)
-            return;
-
-        currentSpeedRecoveryNormalPhase = null;
-        if (normalPhasesBeforeSpeedRestart > 0)
-        {
-            currentSpeedRecoveryNormalPhase = SpawnNormalPhaseAfterSpeedPhase();
-            if (currentSpeedRecoveryNormalPhase != null)
-            {
-                normalPhasesBeforeSpeedRestart--;
-                return;
-            }
-        }
-
-        speedPhases settings = interruptedSpeedPhaseSettings;
-        interruptedSpeedPhaseSettings = null;
-        normalPhasesBeforeSpeedRestart = 0;
-        // The original selection already consumed its stage slot and special roll.
-        if (settings != null && TryStartSpeedPhaseSequence(settings, false, false))
-            return;
-        if (!TryStartDeferredSpeedPhaseBoss())
-            SpawnNormalPhaseAfterSpeedPhase();
-    }
-
     private bool TryDeferBossForSpeedPhase(int stage)
     {
-        if (!IsSpeedPhaseSequenceActive && interruptedSpeedPhaseSettings == null)
+        if (!IsSpeedPhaseSequenceActive)
             return false;
         deferredSpeedPhaseBossStage = stage;
         pendingMachineGunBossStage = 0;
@@ -302,9 +263,6 @@ public partial class StageManager
         speedPhaseExitHoldRemaining = 0f;
         StopSpeedPhaseEffects();
         ResetSpeedPhaseSequenceState();
-        interruptedSpeedPhaseSettings = null;
-        normalPhasesBeforeSpeedRestart = 0;
-        currentSpeedRecoveryNormalPhase = null;
         deferredSpeedPhaseBossStage = 0;
     }
 
@@ -368,7 +326,7 @@ public partial class StageManager
         if (lastSpeedPhaseEffectSpawnTime >= 0f)
             nextSpeedPhaseEffectSpawnTime = Mathf.Min(nextSpeedPhaseEffectSpawnTime, lastSpeedPhaseEffectSpawnTime + interval);
 
-        if (Time.time >= nextSpeedPhaseEffectSpawnTime)
+        if (travelMultiplier > 0f && Time.time >= nextSpeedPhaseEffectSpawnTime)
         {
             int previousCount = activeSpeedPhaseEffects.Count;
             speedPhaseEffectPlayer.SpawnSpeedEffectWave(activeSpeedPhaseSettings.speedEffectPrefab,
@@ -432,7 +390,7 @@ public partial class StageManager
         speedPhaseEffectPoolTag = null;
     }
 
-    private PhaseInfo SpawnNormalPhaseAfterSpeedPhase()
+    private void SpawnNormalPhaseAfterSpeedPhase()
     {
         forceNormalPhaseAfterSpeedPhase = false;
         int stage = GetCurrentPhaseStage();
@@ -450,7 +408,7 @@ public partial class StageManager
         if (normals.Count == 0)
         {
             Debug.LogWarning("[StageManager] speedPhases 종료 후 사용할 일반 페이즈를 해당 스테이지에 등록해 주세요.", this);
-            return null;
+            return;
         }
 
         GameObject selected = null;
@@ -468,6 +426,6 @@ public partial class StageManager
         if (selected == null)
             selected = normals[Random.Range(0, normals.Count)];
         bool advancesStage = stage != TestPhaseStage;
-        return SpawnSelectedPhase(selected, stage, false, advancesStage, advancesStage);
+        SpawnSelectedPhase(selected, stage, advancesStage, advancesStage);
     }
 }

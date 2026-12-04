@@ -66,7 +66,7 @@ public class stage2prefabSpawner : MonoBehaviour
     {
         UpdateActiveMovement();
 
-        if (!isSpawning)
+        if (!isSpawning || GameData.Instance?.IsStageStoppedForAdContinue == true)
             return;
 
         if (Time.time >= nextSpawnTime)

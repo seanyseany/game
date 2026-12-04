@@ -3,7 +3,7 @@ using UnityEngine;
 
 [RequireComponent(typeof(Collider2D))]
 [RequireComponent(typeof(SpriteRenderer))]
-public class O2 : MonoBehaviour, IReinitializeOnEnable
+public class O2 : MonoBehaviour, IReinitializable
 {
     public enum O2Level
     {
@@ -36,6 +36,8 @@ public class O2 : MonoBehaviour, IReinitializeOnEnable
 
     public int O2Amount => (int)level;
 
+    internal bool OwnsCollectionAnimator(Animator animator) => targetAnimator == animator;
+
     private void Awake()
     {
         spriteRenderer = GetComponent<SpriteRenderer>();
@@ -49,7 +51,6 @@ public class O2 : MonoBehaviour, IReinitializeOnEnable
 
         if (spriteRenderer != null)
         {
-            ApplyLevelSprite();
             initialColor = spriteRenderer.color;
             initialSprite = spriteRenderer.sprite;
         }
@@ -115,11 +116,11 @@ public class O2 : MonoBehaviour, IReinitializeOnEnable
         if (collected)
             return;
 
-        Sprite expectedSprite = GetSpriteForLevel(level);
+        Sprite expectedSprite = GetIdleSprite();
         bool needsRestore =
             (targetAnimator != null && targetAnimator.enabled) ||
             (spriteRenderer != null && !spriteRenderer.enabled) ||
-            (spriteRenderer != null && expectedSprite != null && spriteRenderer.sprite != expectedSprite) ||
+            (spriteRenderer != null && spriteRenderer.sprite != expectedSprite) ||
             (spriteRenderer != null && spriteRenderer.color.a < 0.999f);
 
         if (needsRestore)
@@ -128,23 +129,13 @@ public class O2 : MonoBehaviour, IReinitializeOnEnable
 
     private void RestoreIdleVisualState()
     {
-        if (targetAnimator != null && targetAnimator.gameObject.activeInHierarchy)
-        {
-            if (!string.IsNullOrEmpty(destroyTriggerName))
-                targetAnimator.ResetTrigger(destroyTriggerName);
-
-            targetAnimator.Rebind();
-            targetAnimator.Update(0f);
+        if (targetAnimator != null)
             targetAnimator.enabled = false;
-        }
 
         if (spriteRenderer != null)
         {
             spriteRenderer.enabled = true;
             ApplyLevelSprite();
-
-            if (spriteRenderer.sprite == null && initialSprite != null)
-                spriteRenderer.sprite = initialSprite;
 
             Color restoredColor = initialColor;
             restoredColor.a = 1f;
@@ -154,27 +145,31 @@ public class O2 : MonoBehaviour, IReinitializeOnEnable
 
     private IEnumerator CoCollectAndReturn()
     {
-        float waitTime = 0f;
-
-        if (targetAnimator != null && !string.IsNullOrEmpty(destroyTriggerName))
+        if (targetAnimator != null && targetAnimator.runtimeAnimatorController != null &&
+            !string.IsNullOrEmpty(destroyTriggerName))
         {
             targetAnimator.enabled = true;
+            AnimatorAutoDespawn.ResumeIfStalled(targetAnimator);
             targetAnimator.Rebind();
             targetAnimator.Update(0f);
+            int idleState = targetAnimator.GetCurrentAnimatorStateInfo(0).fullPathHash;
             targetAnimator.SetTrigger(destroyTriggerName);
-            waitTime = GetDestroyAnimationDuration();
+            yield return AnimatorAutoDespawn.WaitForAnimationToFinish(targetAnimator,
+                GetDestroyAnimationDuration(), destroyAnimationClip, idleState);
         }
 
-        if (waitTime > 0f)
-            yield return new WaitForSeconds(waitTime);
-
         collectRoutine = null;
-        gameObject.SetActive(false);
+        if (ItemBossDrop.TryReturnReward(this))
+            yield break;
+
+        ObjectPool pool = ObjectPool.Instance;
+        if (pool == null || !pool.TryReturnActive(gameObject))
+            gameObject.SetActive(false);
     }
 
     private void HandleRageStart()
     {
-        if (!isActiveAndEnabled || collected)
+        if (!isActiveAndEnabled || collected || GetComponentInParent<ItemBossDrop>() != null)
             return;
 
         StartDestroySequence(grantReward: false);
@@ -186,6 +181,7 @@ public class O2 : MonoBehaviour, IReinitializeOnEnable
             return;
 
         collected = true;
+        ItemBossDrop.BeginPickup(this);
 
         if (grantReward && GameData.Instance != null)
             GameData.Instance.AddEnergyScore(O2Amount);
@@ -220,12 +216,14 @@ public class O2 : MonoBehaviour, IReinitializeOnEnable
 
     private void ApplyLevelSprite()
     {
-        if (spriteRenderer == null)
-            return;
+        if (spriteRenderer != null)
+            spriteRenderer.sprite = GetIdleSprite();
+    }
 
-        Sprite targetSprite = GetSpriteForLevel(level);
-        if (targetSprite != null)
-            spriteRenderer.sprite = targetSprite;
+    private Sprite GetIdleSprite()
+    {
+        Sprite levelSprite = GetSpriteForLevel(level);
+        return levelSprite != null ? levelSprite : initialSprite;
     }
 
     private Sprite GetSpriteForLevel(O2Level targetLevel)

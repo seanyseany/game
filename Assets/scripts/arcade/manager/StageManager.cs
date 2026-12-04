@@ -23,7 +23,6 @@ public partial class StageManager : MonoBehaviour
     public static StageManager Instance;
 
     private const int TestPhaseStage = 0;
-    private const int RagePhaseStage = -1;
     private const int MinPhaseStage = 1;
     private const int MaxPhaseStage = 4;
     private const int PostBossMixedStage = 104;
@@ -51,14 +50,9 @@ public partial class StageManager : MonoBehaviour
     public GameObject[] stage4PhasePrefabs;
     public SpecialPhaseEntry[] stage4SpecialPhasePrefabs;
 
-    [Header("Rage Stage Prefabs")]
-    [Tooltip("분노로 일반 스폰이 멈춘 동안 대신 스폰할 전용 페이즈")]
-    public GameObject[] rageStagePrefabs;
-
     [Header("Spawn Settings")]
     public float phaseBaseSpeed = 3f;
     public float spawnX = 50f;
-    public float ragePhaseSpawnX = 50f;
     public float despawnX = -20f;
     private float startSpawnDelay = 2f;
 
@@ -81,6 +75,7 @@ public partial class StageManager : MonoBehaviour
 
     private int phaseSpawnCount = 0;
     private bool spawnPaused = false;
+    private bool phaseSpawnPending;
     private float despawnCheckTimer;
     private bool isDelayActive = false;
 
@@ -89,10 +84,8 @@ public partial class StageManager : MonoBehaviour
         public GameObject obj;
         public PhaseCache cache;
         public float spawnTime;
-        public bool isRageSpawn;
         public bool isSpeedPhaseSpawn;
         public float freezeUntil;
-        public bool suppressNextPhasePass;
         public bool passedEndTrigger;
     }
 
@@ -109,30 +102,14 @@ public partial class StageManager : MonoBehaviour
     private SpecialPhaseEntry[] mixedSpecialPhasePrefabs;
     private readonly HashSet<SpecialPhaseEntry> postBossScheduledSpecials = new HashSet<SpecialPhaseEntry>();
 
-    [Header("Rage Phase Settings")]
-    public float ragePhaseDuration = 12f;
-    public float ragePhaseResumeDelay = 3f;
-
-    private Coroutine ragePhaseRoutine;
     private readonly Dictionary<int, List<GameObject>> phaseShuffleByStage = new Dictionary<int, List<GameObject>>(MaxPhaseStage);
     private readonly List<GameObject> phaseCycleNormals = new List<GameObject>(32);
     private readonly List<SpecialPhaseEntry> phaseCycleSpecials = new List<SpecialPhaseEntry>(8);
     private bool testPhaseSequenceCompleted;
-    private SpawnMode currentSpawnMode = SpawnMode.Normal;
-    private bool pendingInitialRagePhaseSpawn;
     private bool machineGunPhasePauseActive;
     private bool machineGunStagePrePauseActive;
     private bool phasePassedDuringMachineGunPause;
     private bool miniBossPhasePauseActive;
-
-    private const float rageSpawnPhaseMult = 1.8f;
-
-    private enum SpawnMode
-    {
-        Normal,
-        Rage,
-        Cooldown
-    }
 
     // ============================ BOSS ============================
     [Header("Boss Settings")]
@@ -234,24 +211,27 @@ public partial class StageManager : MonoBehaviour
 
     void OnEnable()
     {
-        GameData.OnRageStart += HandleRageStart;
-        GameData.OnRageEnd += HandleRageEnd;
         GameData.OnMachineGunTrigger += HandleMachineGunTrigger;
         GameData.OnMachineGunSequenceStart += HandleMachineGunSequenceStart;
         GameData.OnMachineGunSequenceEnd += HandleMachineGunSequenceEnd;
-        GameData.OnGameOver += CancelSpeedPhaseSequence;
+        GameData.OnGameOver += HandleGameOver;
     }
 
     void OnDisable()
     {
-        GameData.OnRageStart -= HandleRageStart;
-        GameData.OnRageEnd -= HandleRageEnd;
         GameData.OnMachineGunTrigger -= HandleMachineGunTrigger;
         GameData.OnMachineGunSequenceStart -= HandleMachineGunSequenceStart;
         GameData.OnMachineGunSequenceEnd -= HandleMachineGunSequenceEnd;
-        GameData.OnGameOver -= CancelSpeedPhaseSequence;
+        GameData.OnGameOver -= HandleGameOver;
+        phaseSpawnPending = false;
         CancelSpeedPhaseSequence();
         CancelBackgroundChanges();
+    }
+
+    private void HandleGameOver()
+    {
+        phaseSpawnPending = false;
+        CancelSpeedPhaseSequence();
     }
 
     // ============================ Phase 풀 초기화 ============================
@@ -396,14 +376,6 @@ public partial class StageManager : MonoBehaviour
         return go;
     }
 
-    private Vector3 GetPhaseSpawnPosition(bool isRageSpawn)
-    {
-        if (isRageSpawn)
-            return new Vector3(ragePhaseSpawnX, 0f, 0f);
-
-        return new Vector3(spawnX, 0f, 0f);
-    }
-
     private void ReturnToPool(GameObject prefab, GameObject go)
     {
         using var sample = ReturnPhaseSample.Auto();
@@ -432,8 +404,9 @@ public partial class StageManager : MonoBehaviour
 
     void Update()
     {
-        if (GameData.Instance != null && (GameData.Instance.gameOver || GameData.Instance.IsResetting))
-            CancelSpeedPhaseSequence();
+        GameData data = GameData.Instance;
+        if (data != null && (data.gameOver || data.IsResetting))
+            HandleGameOver();
 
         if (gameplayPauseByTransform)
             return;
@@ -444,6 +417,15 @@ public partial class StageManager : MonoBehaviour
 
         if (miniBossPhasePauseActive && !HasAliveMiniBoss() && !HasPendingMiniBossTrigger())
             ResolveMiniBossPhase();
+
+        if (phaseSpawnPending && !IsPhaseSpawnSuspended)
+        {
+            if (pendingBossExtraNormalPhase && (data == null || !data.IsMachineGunSequenceActive()))
+                SpawnExtraNormalPhaseBeforeBoss();
+            else if (!spawnPaused || (bossTriggered && bossAwaitingFinalPass &&
+                     !machineGunPhasePauseActive && (IsSpeedPhaseSequenceActive || forceNormalPhaseAfterSpeedPhase)))
+                SpawnPhase();
+        }
 
         despawnCheckTimer += Time.deltaTime;
         if (despawnCheckTimer >= 0.05f)
@@ -465,8 +447,6 @@ public partial class StageManager : MonoBehaviour
             }
             despawnCheckTimer = 0f;
         }
-
-        EnsureRagePhasePresence();
     }
 
     void LateUpdate()
@@ -507,11 +487,7 @@ public partial class StageManager : MonoBehaviour
 
             bool frozen = Time.time < p.freezeUntil;
 
-            float currentMult = globalMult;
-            if (p.isRageSpawn && GameData.Instance && GameData.Instance.rageMode)
-                currentMult = rageSpawnPhaseMult * SpecialPhaseSpeedMultiplier;
-
-            float finalSpeed = (frozen || gameplayPauseByTransform) ? 0f : phaseBaseSpeed * stageFactor * currentMult;
+            float finalSpeed = (frozen || gameplayPauseByTransform) ? 0f : phaseBaseSpeed * stageFactor * globalMult;
 
             if (p.cache != null && p.cache.mover != null)
             {
@@ -564,17 +540,6 @@ public partial class StageManager : MonoBehaviour
         if (sourcePhase != null)
             sourcePhase.passedEndTrigger = true;
 
-        if (sourcePhase != null && sourcePhase.suppressNextPhasePass)
-        {
-            sourcePhase.suppressNextPhasePass = false;
-            return;
-        }
-
-        if (currentSpawnMode == SpawnMode.Rage && (sourcePhase == null || !sourcePhase.isRageSpawn))
-            return;
-        if (sourcePhase != null && sourcePhase.isRageSpawn && currentSpawnMode == SpawnMode.Normal)
-            return;
-
         if (IsSpeedPhaseSequenceActive)
         {
             if (sourcePhase == currentSpeedPhase)
@@ -587,18 +552,15 @@ public partial class StageManager : MonoBehaviour
             return;
         }
 
-        // Old speed-phase triggers cannot advance a later normal/rage sequence.
+        // Old speed-phase triggers cannot advance the normal sequence.
         if (sourcePhase != null && sourcePhase.isSpeedPhaseSpawn)
-            return;
-
-        if (interruptedSpeedPhaseSettings != null && currentSpawnMode == SpawnMode.Normal &&
-            (sourcePhase == null || sourcePhase != currentSpeedRecoveryNormalPhase))
             return;
 
         // ✅ 보스 트리거 상태면 spawnPaused여도 "마지막 페이즈 감지"를 처리해야 함
         if (bossTriggered && bossAwaitingFinalPass)
         {
-            if (ShouldInsertExtraNormalPhaseBeforeBoss(sourcePhase))
+            if (sourcePhase != null && sourcePhase.obj != null && sourcePhase.obj.CompareTag(MachineGunStageTag) &&
+                GameData.Instance != null && GameData.Instance.IsMachineGunSequenceActive())
             {
                 bossAwaitingFinalPass = false;
                 pendingBossExtraNormalPhase = true;
@@ -625,10 +587,8 @@ public partial class StageManager : MonoBehaviour
             if (machineGunStagePrePauseActive)
             {
                 machineGunStagePrePauseActive = false;
-                spawnPaused = currentSpawnMode == SpawnMode.Cooldown;
-
-                if (!spawnPaused)
-                    SpawnPhase();
+                spawnPaused = false;
+                SpawnPhase();
                 return;
             }
 
@@ -650,13 +610,14 @@ public partial class StageManager : MonoBehaviour
     {
         CancelSpeedPhaseSequence();
         spawnPaused = true;
+        phaseSpawnPending = false;
         if (stageLoopRoutine != null)
         {
             StopCoroutine(stageLoopRoutine);
             stageLoopRoutine = null;
         }
     }
-    public bool IsStageLoopStopped() => spawnPaused;
+    public bool IsStageLoopStopped() => spawnPaused || IsPhaseSpawnSuspended;
 
     public void ClearAllPhases()
     {
@@ -670,6 +631,7 @@ public partial class StageManager : MonoBehaviour
 
         activePhases.Clear();
         activePhaseObjects.Clear();
+        phaseSpawnPending = false;
         phaseSpawnCount = 0;
         testPhaseSequenceCompleted = false;
     }
@@ -679,7 +641,6 @@ public partial class StageManager : MonoBehaviour
         // Cancel delayed spawns too; none of the previous run may resume after a retry.
         StopAllCoroutines();
         stageLoopRoutine = null;
-        ragePhaseRoutine = null;
         bossFlowRoutine = null;
         prewarmRoutine = null;
         prewarmQueue.Clear();
@@ -691,8 +652,6 @@ public partial class StageManager : MonoBehaviour
 
         ClearAllPhases();
         spawnPaused = false;
-        currentSpawnMode = SpawnMode.Normal;
-        pendingInitialRagePhaseSpawn = false;
         machineGunPhasePauseActive = false;
         machineGunStagePrePauseActive = false;
         phasePassedDuringMachineGunPause = false;
@@ -707,15 +666,6 @@ public partial class StageManager : MonoBehaviour
 
     private void SpawnPhase()
     {
-        if (currentSpawnMode == SpawnMode.Cooldown)
-            return;
-
-        if (currentSpawnMode == SpawnMode.Rage)
-        {
-            SpawnRagePhaseDirect();
-            return;
-        }
-
         if (IsSpeedPhaseSequenceActive)
         {
             if (currentSpeedPhase != null && currentSpeedPhase.passedEndTrigger)
@@ -723,11 +673,8 @@ public partial class StageManager : MonoBehaviour
             return;
         }
 
-        if (interruptedSpeedPhaseSettings != null)
-        {
-            SpawnSpeedPhaseRecovery();
+        if (!TryBeginPhaseSpawn())
             return;
-        }
 
         if (forceNormalPhaseAfterSpeedPhase)
         {
@@ -741,9 +688,22 @@ public partial class StageManager : MonoBehaviour
         bool advancesStage = speedStage != TestPhaseStage;
         SpawnPhaseInternal(
             stage: speedStage,
-            isRageSpawn: false,
             countTowardPhaseProgress: advancesStage,
             runPhaseRolls: advancesStage);
+    }
+
+    private bool IsPhaseSpawnSuspended => gameplayPauseByTransform ||
+        (GameData.Instance != null && (GameData.Instance.rageMode || GameData.Instance.IsStageStoppedForAdContinue));
+
+    private bool TryBeginPhaseSpawn()
+    {
+        GameData data = GameData.Instance;
+        if (!isActiveAndEnabled || (data != null && (data.gameOver || data.IsResetting)))
+            return false;
+
+        // Keep one successor request even if its phase despawns during rage.
+        phaseSpawnPending = IsPhaseSpawnSuspended;
+        return !phaseSpawnPending;
     }
 
     private IEnumerator CoStartStageLoop()
@@ -754,7 +714,6 @@ public partial class StageManager : MonoBehaviour
 
         float startedAt = Time.time;
         RequestStagePrewarm(GetCurrentPhaseStage());
-        RequestStagePrewarm(RagePhaseStage);
         // Finish first-use creation before the run. Warming later stages while
         // the player is already jumping can spend an entire frame cloning one phase.
         foreach (GameObject prefab in poolDict.Keys)
@@ -806,7 +765,7 @@ public partial class StageManager : MonoBehaviour
             var p = activePhases[i];
             if (p.obj == null) continue;
 
-            if ((now - p.spawnTime) <= freezeWindow && !p.isRageSpawn)
+            if (now - p.spawnTime <= freezeWindow)
                 p.freezeUntil = Mathf.Max(p.freezeUntil, now + adjustedDelay);
         }
     }
@@ -830,16 +789,7 @@ public partial class StageManager : MonoBehaviour
     }
 
     public void SetSpawnPaused(bool paused) => spawnPaused = paused;
-    public void SetGameplayPause(bool paused)
-    {
-        gameplayPauseByTransform = paused;
-
-        if (!paused && currentSpawnMode == SpawnMode.Rage && !bossRunning && !bossTriggered && !machineGunPhasePauseActive)
-        {
-            SpawnRagePhaseDirect();
-            pendingInitialRagePhaseSpawn = false;
-        }
-    }
+    public void SetGameplayPause(bool paused) => gameplayPauseByTransform = paused;
 
     // ============================ BOSS API ============================
     public int GetPhaseSpawnCount() => phaseSpawnCount;
@@ -1095,7 +1045,7 @@ public partial class StageManager : MonoBehaviour
 
     private bool IsNormalBackgroundCountPhase(int stage, GameObject prefab)
     {
-        if (stage == TestPhaseStage || stage == RagePhaseStage || prefab == null ||
+        if (stage == TestPhaseStage || prefab == null ||
             prefab.CompareTag(MachineGunStageTag) || prefab.CompareTag(MiniBossStageTag))
             return false;
 
@@ -1253,20 +1203,6 @@ public partial class StageManager : MonoBehaviour
         if (go.activeSelf) go.SetActive(false);
     }
 
-    private void HandleRageStart()
-    {
-        if (bossRunning || bossTriggered)
-        {
-            return;
-        }
-
-        StartRagePhaseSpawn();
-    }
-
-    private void HandleRageEnd()
-    {
-    }
-
     private void HandleMachineGunSequenceStart()
     {
         if (bossRunning || bossTriggered)
@@ -1308,192 +1244,24 @@ public partial class StageManager : MonoBehaviour
             return;
         }
 
-        if (currentSpawnMode == SpawnMode.Rage && !bossRunning && !bossTriggered)
-        {
-            spawnPaused = gameplayPauseByTransform;
+        spawnPaused = false;
 
-            if (!gameplayPauseByTransform)
-            {
-                SpawnRagePhaseDirect();
-                pendingInitialRagePhaseSpawn = false;
-            }
-
-            phasePassedDuringMachineGunPause = false;
-            return;
-        }
-
-        spawnPaused = currentSpawnMode == SpawnMode.Cooldown;
-
-        if (!spawnPaused && (phasePassedDuringMachineGunPause || GetActivePhaseCount() == 0))
+        if (phasePassedDuringMachineGunPause || GetActivePhaseCount() == 0)
             SpawnPhase();
 
         phasePassedDuringMachineGunPause = false;
     }
 
-    private void StartRagePhaseSpawn()
-    {
-        if (!HasConfiguredPhasePrefabs(rageStagePrefabs) &&
-            !IsSpeedPhaseSequenceActive && interruptedSpeedPhaseSettings == null)
-        {
-            return;
-        }
-
-        bool rageAlreadyRunning = currentSpawnMode == SpawnMode.Rage;
-        InterruptSpeedPhaseSequenceForRage();
-        if (ragePhaseRoutine != null)
-            StopCoroutine(ragePhaseRoutine);
-
-        machineGunStagePrePauseActive = false;
-        spawnPaused = machineGunPhasePauseActive;
-        currentSpawnMode = SpawnMode.Rage;
-        pendingInitialRagePhaseSpawn = true;
-        SuppressActivePhaseTriggers(false);
-        if (!rageAlreadyRunning)
-            SuppressActivePhaseTriggers(true);
-
-        // 분노 시작 시에는 기존 phase trigger를 기다리지 않고
-        // 첫 rage phase를 즉시 스폰한다.
-        if (!gameplayPauseByTransform && !machineGunPhasePauseActive)
-        {
-            SpawnRagePhaseDirect();
-            pendingInitialRagePhaseSpawn = false;
-        }
-
-        ragePhaseRoutine = StartCoroutine(CoRunRagePhaseSequence());
-    }
-
-    private void StopRagePhaseSpawn()
-    {
-        if (ragePhaseRoutine != null)
-        {
-            StopCoroutine(ragePhaseRoutine);
-            ragePhaseRoutine = null;
-        }
-
-        currentSpawnMode = SpawnMode.Normal;
-        pendingInitialRagePhaseSpawn = false;
-        machineGunStagePrePauseActive = false;
-    }
-
-    private IEnumerator CoRunRagePhaseSequence()
-    {
-        yield return WaitForSecondsRespectingGameplayPause(Mathf.Max(0f, ragePhaseDuration));
-
-        currentSpawnMode = SpawnMode.Cooldown;
-        spawnPaused = true;
-
-        while (GameData.Instance != null && GameData.Instance.rageMode)
-        {
-            if (gameplayPauseByTransform)
-            {
-                yield return null;
-                continue;
-            }
-            yield return null;
-        }
-
-        yield return CoResumeNormalPhaseAfterRage();
-    }
-
-    private IEnumerator CoResumeNormalPhaseAfterRage()
-    {
-        if (!bossRunning && !bossTriggered)
-        {
-            // Let the final rage phase reach the detector before starting the normal sequence.
-            // Its pass during cooldown is recorded even though spawning is paused.
-            PhaseInfo lastRagePhase = null;
-            for (int i = activePhases.Count - 1; i >= 0; i--)
-            {
-                if (activePhases[i].isRageSpawn && activePhases[i].obj != null)
-                {
-                    lastRagePhase = activePhases[i];
-                    break;
-                }
-            }
-
-            while (lastRagePhase != null && lastRagePhase.obj != null &&
-                   activePhaseObjects.Contains(lastRagePhase.obj) &&
-                   !lastRagePhase.passedEndTrigger)
-            {
-                if (bossRunning || bossTriggered)
-                    break;
-                yield return null;
-            }
-
-            while ((machineGunPhasePauseActive || miniBossPhasePauseActive || gameplayPauseByTransform) &&
-                   !bossRunning && !bossTriggered)
-                yield return null;
-
-            SuppressActivePhaseTriggers(true);
-        }
-
-        currentSpawnMode = SpawnMode.Normal;
-        if (!bossRunning && !bossTriggered)
-        {
-            machineGunStagePrePauseActive = false;
-            spawnPaused = false;
-            SpawnPhase();
-        }
-
-        ragePhaseRoutine = null;
-        yield break;
-    }
-    private void SpawnRagePhaseDirect()
-    {
-        if (currentSpawnMode != SpawnMode.Rage || spawnPaused || gameplayPauseByTransform ||
-            machineGunPhasePauseActive || bossRunning || bossTriggered)
-            return;
-
-        // Detector callbacks, pause recovery and the presence check share this gate.
-        // Passed phases can keep scrolling out while only one successor waits ahead.
-        foreach (PhaseInfo phase in activePhases)
-            if (phase.isRageSpawn && !phase.passedEndTrigger && !phase.suppressNextPhasePass &&
-                phase.obj != null && activePhaseObjects.Contains(phase.obj))
-                return;
-
-        SpawnPhaseInternal(
-            stage: RagePhaseStage,
-            isRageSpawn: true,
-            countTowardPhaseProgress: false,
-            runPhaseRolls: false);
-    }
-
     private int GetActivePhaseCount()
-    {
-        return GetActivePhaseCountInternal(null);
-    }
-
-    private int GetActiveRagePhaseCount()
-    {
-        return GetActivePhaseCountInternal(true);
-    }
-
-    private int GetActivePhaseCountInternal(bool? rageOnly)
     {
         int count = 0;
         for (int i = 0; i < activePhases.Count; i++)
         {
             var p = activePhases[i];
             if (p != null && p.obj != null)
-            {
-                if (rageOnly.HasValue && p.isRageSpawn != rageOnly.Value)
-                    continue;
-
                 count++;
-            }
         }
         return count;
-    }
-
-    private void EnsureRagePhasePresence()
-    {
-        if (currentSpawnMode != SpawnMode.Rage)
-            return;
-
-        if (bossRunning || bossTriggered || machineGunPhasePauseActive || pendingInitialRagePhaseSpawn)
-            return;
-
-        SpawnRagePhaseDirect();
     }
 
     private PhaseInfo FindPhaseInfoByTrigger(PhaseEndTrigger sourceTrigger)
@@ -1512,33 +1280,6 @@ public partial class StageManager : MonoBehaviour
         }
 
         return null;
-    }
-
-    private void SuppressNextPhasePassForActivePhases(bool isRageSpawn)
-    {
-        for (int i = 0; i < activePhases.Count; i++)
-        {
-            PhaseInfo phase = activePhases[i];
-            if (phase == null || phase.obj == null || phase.isRageSpawn != isRageSpawn)
-                continue;
-
-            phase.suppressNextPhasePass = true;
-        }
-    }
-
-    private void SuppressActivePhaseTriggers(bool isRageSpawn)
-    {
-        SuppressNextPhasePassForActivePhases(isRageSpawn);
-
-        for (int i = 0; i < activePhases.Count; i++)
-        {
-            PhaseInfo phase = activePhases[i];
-            if (phase == null || phase.obj == null || phase.isRageSpawn != isRageSpawn)
-                continue;
-
-            if (phase.cache != null && phase.cache.phaseEndTrigger != null)
-                phase.cache.phaseEndTrigger.SuppressFuturePasses();
-        }
     }
 
     private void ClearActiveSpawnedPhases()
@@ -1604,7 +1345,7 @@ public partial class StageManager : MonoBehaviour
         if (postBossMixedPhaseUnlocked)
             return PostBossMixedStage;
 
-        // Recovery normals may cross the boss threshold before the replay finishes.
+        // Keep the stage at 3 while the boss waits for the speed phase to finish.
         if (deferredSpeedPhaseBossStage != 0)
             return BossStage3;
 
@@ -1615,7 +1356,6 @@ public partial class StageManager : MonoBehaviour
     {
         var allPrefabs = new List<GameObject>();
         AddUniquePrefabs(allPrefabs, testPhasePrefabs);
-        AddUniquePrefabs(allPrefabs, rageStagePrefabs);
         AddUniquePrefabs(allPrefabs, stage1PhasePrefabs);
         AddUniquePrefabs(allPrefabs, stage2PhasePrefabs);
         AddUniquePrefabs(allPrefabs, stage3PhasePrefabs);
@@ -1640,14 +1380,6 @@ public partial class StageManager : MonoBehaviour
         {
             if (testPhasePrefabs != null && testPhasePrefabs.Length > 0)
                 return testPhasePrefabs;
-
-            return null;
-        }
-
-        if (stage == RagePhaseStage)
-        {
-            if (rageStagePrefabs != null && rageStagePrefabs.Length > 0)
-                return rageStagePrefabs;
 
             return null;
         }
@@ -1970,12 +1702,7 @@ public partial class StageManager : MonoBehaviour
         }
     }
 
-    private void SpawnPhaseInternal(int stage, bool isRageSpawn, bool countTowardPhaseProgress, bool runPhaseRolls)
-    {
-        SpawnPhaseInternal(stage, isRageSpawn, countTowardPhaseProgress, runPhaseRolls, allowMachineGunStage: true);
-    }
-
-    private void SpawnPhaseInternal(int stage, bool isRageSpawn, bool countTowardPhaseProgress, bool runPhaseRolls, bool allowMachineGunStage)
+    private void SpawnPhaseInternal(int stage, bool countTowardPhaseProgress, bool runPhaseRolls, bool allowMachineGunStage = true)
     {
         if (GameData.Instance != null && (GameData.Instance.IsResetting || GameData.Instance.gameOver))
             return;
@@ -1985,7 +1712,7 @@ public partial class StageManager : MonoBehaviour
             return;
         }
 
-        if (!isRageSpawn && prefab.TryGetComponent<speedPhases>(out var speedPhase))
+        if (prefab.TryGetComponent<speedPhases>(out var speedPhase))
         {
             if (!TryStartSpeedPhaseSequence(speedPhase, countTowardPhaseProgress, runPhaseRolls))
             {
@@ -1995,13 +1722,13 @@ public partial class StageManager : MonoBehaviour
             return;
         }
 
-        SpawnSelectedPhase(prefab, stage, isRageSpawn, countTowardPhaseProgress, runPhaseRolls);
+        SpawnSelectedPhase(prefab, stage, countTowardPhaseProgress, runPhaseRolls);
     }
 
-    private PhaseInfo SpawnSelectedPhase(GameObject prefab, int stage, bool isRageSpawn,
+    private PhaseInfo SpawnSelectedPhase(GameObject prefab, int stage,
         bool countTowardPhaseProgress, bool runPhaseRolls, bool isSpeedPhaseSpawn = false)
     {
-        var go = GetFromPool(prefab, GetPhaseSpawnPosition(isRageSpawn));
+        var go = GetFromPool(prefab, new Vector3(spawnX, 0f, 0f));
         if (go == null)
             return null;
 
@@ -2017,7 +1744,6 @@ public partial class StageManager : MonoBehaviour
             obj = go,
             cache = cache,
             spawnTime = Time.time,
-            isRageSpawn = isRageSpawn,
             isSpeedPhaseSpawn = isSpeedPhaseSpawn,
             freezeUntil = 0f
         };
@@ -2029,22 +1755,21 @@ public partial class StageManager : MonoBehaviour
             PrewarmUpcomingStage();
         }
 
-        if (!isRageSpawn && !isSpeedPhaseSpawn)
+        if (!isSpeedPhaseSpawn)
             HandleBackgroundPhaseSpawn(stage, prefab);
 
         if (runPhaseRolls && GameData.Instance != null)
             GameData.Instance.CheckBossTriggerBeforeSpeedUp(this, phaseSpawnCount);
 
-        if (!isRageSpawn &&
-            !go.CompareTag(MachineGunStageTag) &&
+        if (!go.CompareTag(MachineGunStageTag) &&
             GameData.Instance != null &&
             GameData.Instance.ConsumeNextPostMachineGunPhaseObstacleProtection())
         {
             ApplyPostMachineGunObstacleProtection(go);
         }
 
-        TryPauseSpawnForMachineGunStage(go, isRageSpawn);
-        TryPauseSpawnForMiniBossPhase(go, cache, isRageSpawn);
+        TryPauseSpawnForMachineGunStage(go);
+        TryPauseSpawnForMiniBossPhase(go, cache);
         return info;
     }
 
@@ -2082,7 +1807,7 @@ public partial class StageManager : MonoBehaviour
         for (int i = 0; i < activePhases.Count; i++)
         {
             PhaseInfo phaseInfo = activePhases[i];
-            if (phaseInfo == null || phaseInfo.obj == null || phaseInfo.isRageSpawn)
+            if (phaseInfo == null || phaseInfo.obj == null)
                 continue;
 
             GameObject phaseObject = phaseInfo.obj;
@@ -2096,9 +1821,9 @@ public partial class StageManager : MonoBehaviour
         }
     }
 
-    private void TryPauseSpawnForMachineGunStage(GameObject phaseObject, bool isRageSpawn)
+    private void TryPauseSpawnForMachineGunStage(GameObject phaseObject)
     {
-        if (phaseObject == null || isRageSpawn || bossRunning || bossTriggered)
+        if (phaseObject == null || bossRunning || bossTriggered)
             return;
 
         if (machineGunPhasePauseActive || machineGunStagePrePauseActive)
@@ -2114,9 +1839,9 @@ public partial class StageManager : MonoBehaviour
         spawnPaused = true;
     }
 
-    private void TryPauseSpawnForMiniBossPhase(GameObject phaseObject, PhaseCache cache, bool isRageSpawn)
+    private void TryPauseSpawnForMiniBossPhase(GameObject phaseObject, PhaseCache cache)
     {
-        if (phaseObject == null || isRageSpawn || bossRunning || bossTriggered)
+        if (phaseObject == null || bossRunning || bossTriggered)
             return;
 
         if (miniBossPhasePauseActive || machineGunPhasePauseActive || machineGunStagePrePauseActive)
@@ -2148,7 +1873,7 @@ public partial class StageManager : MonoBehaviour
             return;
         }
 
-        if (currentSpawnMode == SpawnMode.Cooldown || gameplayPauseByTransform)
+        if (gameplayPauseByTransform)
         {
             spawnPaused = true;
             return;
@@ -2170,15 +1895,11 @@ public partial class StageManager : MonoBehaviour
         return activeTriggers != null && activeTriggers.Length > 0;
     }
 
-    private bool ShouldInsertExtraNormalPhaseBeforeBoss(PhaseInfo sourcePhase)
-    {
-        return sourcePhase != null &&
-               sourcePhase.obj != null &&
-               sourcePhase.obj.CompareTag(MachineGunStageTag);
-    }
-
     private void SpawnExtraNormalPhaseBeforeBoss()
     {
+        if (!TryBeginPhaseSpawn())
+            return;
+
         pendingBossExtraNormalPhase = false;
 
         int stage = Mathf.Clamp(bossTriggerStage, MinPhaseStage, MaxPhaseStage);
@@ -2188,7 +1909,6 @@ public partial class StageManager : MonoBehaviour
 
         SpawnPhaseInternal(
             stage: stage,
-            isRageSpawn: false,
             countTowardPhaseProgress: false,
             runPhaseRolls: false,
             allowMachineGunStage: false);

@@ -36,6 +36,7 @@ public class ObjectPool : MonoBehaviour
         public Sprite[] initialSprites;
         public Color[] initialColors;
         public Animator[] animators;
+        public O2[] oxygenAnimatorOwners;
         public IReinitializable[] reinitializables;
         public Missile missile;
         public Vector3 initialScale;
@@ -208,6 +209,17 @@ public class ObjectPool : MonoBehaviour
             }
         }
 
+        for (int i = 0; i < refs.animators.Length; i++)
+        {
+            Animator animator = refs.animators[i];
+            var oxygen = animator.GetComponentInParent<O2>(true);
+            if (oxygen == null || !oxygen.OwnsCollectionAnimator(animator))
+                continue;
+
+            refs.oxygenAnimatorOwners ??= new O2[refs.animators.Length];
+            refs.oxygenAnimatorOwners[i] = oxygen;
+        }
+
         cacheByObject[obj] = refs;
         return refs;
     }
@@ -287,6 +299,11 @@ public class ObjectPool : MonoBehaviour
                 var a = refs.animators[i];
                 if (a == null) continue;
 
+                // Oxygen starts its collection animation from scratch when collected.
+                var oxygen = refs.oxygenAnimatorOwners?[i];
+                if (!a.enabled && oxygen != null && oxygen.isActiveAndEnabled)
+                    continue;
+
                 a.Rebind();
                 a.Update(0f);
             }
@@ -336,6 +353,20 @@ public class ObjectPool : MonoBehaviour
 
         activeByTag[tag].Add(obj);
         return obj;
+    }
+
+    internal GameObject SpawnWithCapacity(string tag, GameObject prefab, Vector3 pos, Quaternion rot)
+    {
+        if (prefab == null || string.IsNullOrEmpty(tag))
+            return null;
+
+        RegisterPool(tag, prefab, 0);
+        GameObject obj = SpawnFromPool(tag, pos, rot);
+        if (obj != null)
+            return obj;
+
+        poolDictionary[tag].Enqueue(CreatePooledObject(prefabByTag[tag], tag));
+        return SpawnFromPool(tag, pos, rot);
     }
 
     public void ReturnToPool(string tag, GameObject obj)

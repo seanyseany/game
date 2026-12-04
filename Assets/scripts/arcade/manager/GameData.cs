@@ -40,7 +40,6 @@ public class GameData : MonoBehaviour
     [Header("Speed Settings")]
     public float defaultStageSpeedMult = 1f;
     public float rageSpeedFactor = 1.5f;
-    private float preRageSpeedMult = 1f;
 
     [Header("Rage")]
     public bool rageMode = false;
@@ -66,6 +65,7 @@ public class GameData : MonoBehaviour
     public static System.Action OnMachineGunObstacleSpawnStop;
     public static System.Action OnMachineGunSequenceEnd;
     public static System.Action OnGameOver;
+    internal static event System.Action OnRunReset;
 
     public bool gameOver = false;
     private Coroutine restartRoutine;
@@ -108,6 +108,8 @@ public class GameData : MonoBehaviour
     private bool forceStopStage = false;
     private Coroutine gameOverSpeedRoutine;
     private Coroutine gameOverUiRoutine;
+    private bool awaitingAdContinue;
+    private bool adContinueUsedThisRun;
     private bool arcadeRewardsGranted;
     private bool machineGunTriggerPending;
     private bool machineGunSequenceActive;
@@ -130,6 +132,8 @@ public class GameData : MonoBehaviour
     private bool arcadeSceneActive;
     private int initializedSceneHandle = int.MinValue;
     public bool IsResetting { get; private set; }
+    public bool CanContinueWithAd => awaitingAdContinue && !adContinueUsedThisRun && !gameOver && !IsResetting;
+    internal bool IsStageStoppedForAdContinue => CanContinueWithAd && gameOverSpeedRoutine == null;
 
     void Awake()
     {
@@ -162,7 +166,7 @@ public class GameData : MonoBehaviour
         if (!arcadeSceneActive)
             return;
 
-        if (gameOver) return;
+        if (gameOver || awaitingAdContinue) return;
 
         UpdateRunScore(Time.deltaTime);
 
@@ -244,6 +248,9 @@ public class GameData : MonoBehaviour
     // ------------------ RAGE ------------------
     public void ActivateRageMode(float seconds)
     {
+        if (awaitingAdContinue)
+            return;
+
         if (speedTween != null) { StopCoroutine(speedTween); speedTween = null; }
 
         // 분노 진입 시 장애물 감속/밀림 시퀀스를 끊고 정상 분노 속도로 복귀시킨다.
@@ -255,8 +262,6 @@ public class GameData : MonoBehaviour
         obstacleContactCount = 0;
         obstacleState = ObstacleContactState.None;
         forceStopStage = false;
-
-        preRageSpeedMult = stageSpeedMult;
 
         rageMode = true;
         rageStartTime = Time.time;
@@ -284,7 +289,7 @@ public class GameData : MonoBehaviour
 
     public bool TriggerMachineGun()
     {
-        if (gameOver || rageMode || machineGunTriggerPending || machineGunSequenceActive)
+        if (gameOver || awaitingAdContinue || rageMode || machineGunTriggerPending || machineGunSequenceActive)
             return false;
 
         if (OnMachineGunTrigger == null)
@@ -419,7 +424,7 @@ public class GameData : MonoBehaviour
             return;
 
         float strength = Mathf.Clamp01(escalatorSlowdownStrength);
-        if (strength <= 0f || rageMode || gameOver || IsResetting)
+        if (strength <= 0f || rageMode || gameOver || awaitingAdContinue || IsResetting)
             return;
 
         // 생성 대기/감속/복구 중에는 새 시퀀스를 중복 시작하지 않는다.
@@ -495,18 +500,14 @@ public class GameData : MonoBehaviour
             player.ClearChewingEffects();
 
         float recoveryStrength = baseMult > 0f ? Mathf.Clamp01(1f - stageSpeedMult / baseMult) : strength;
-        obstacleState = ObstacleContactState.Recovering;
-        yield return TweenStageSpeedMultCoroutine(stageSpeedMult, baseMult, ObstacleRecoveryTime * recoveryStrength);
-
-        obstacleState = ObstacleContactState.None;
-        obstacleRoutine = null;
+        yield return RecoverStageSpeed(baseMult, ObstacleRecoveryTime * recoveryStrength);
     }
 
     // ===== Obstacle contact control =====
     public void BeginObstacleContact()
     {
         if (rageMode) return;
-        if (gameOver) return;
+        if (gameOver || awaitingAdContinue) return;
 
         obstacleContactCount++;
         lastObstacleTouchTime = Time.time;
@@ -572,8 +573,13 @@ public class GameData : MonoBehaviour
             yield return null;
         }
 
+        yield return RecoverStageSpeed(baseMult, ObstacleRecoveryTime);
+    }
+
+    private IEnumerator RecoverStageSpeed(float targetMult, float duration)
+    {
         obstacleState = ObstacleContactState.Recovering;
-        yield return TweenStageSpeedMultCoroutine(pushMult, baseMult, ObstacleRecoveryTime);
+        yield return TweenStageSpeedMultCoroutine(stageSpeedMult, targetMult, duration);
 
         obstacleState = ObstacleContactState.None;
         obstacleRoutine = null;
@@ -584,6 +590,9 @@ public class GameData : MonoBehaviour
     {
         if (IsResetting || !IsArcadeScene(SceneManager.GetActiveScene()))
             return;
+
+        if (awaitingAdContinue)
+            CommitGameOver();
 
         IsResetting = true;
         gameOver = true;
@@ -654,6 +663,7 @@ public class GameData : MonoBehaviour
     {
         arcadeSceneActive = true;
         arcadeRewardsGranted = false;
+        adContinueUsedThisRun = false;
         ForceStopRage();
         Hitbox.ClearBossTargetCache();
         ZigzagLightning.ClearBossTargetCache();
@@ -705,7 +715,6 @@ public class GameData : MonoBehaviour
         ForceStopMachineGunSequence();
 
         if (speedTween != null) { StopCoroutine(speedTween); speedTween = null; }
-        preRageSpeedMult = defaultStageSpeedMult;
         stageSpeedMult = defaultStageSpeedMult;
 
         score = 0;
@@ -786,6 +795,8 @@ public class GameData : MonoBehaviour
                 s.ResetSpawner();
         }
 
+        OnRunReset?.Invoke();
+
         ReturnAllSceneObjectsOfType<Monster>();
         ReturnAllSceneObjectsOfType<speedEffect>();
         ReturnAllSceneObjectsOfType<Blood>();
@@ -850,16 +861,73 @@ public class GameData : MonoBehaviour
         }
     }
 
+    public void TriggerPlayerGameOver()
+    {
+        if (gameOver || awaitingAdContinue || IsResetting)
+            return;
+
+        if (adContinueUsedThisRun || ResolveGameOverUi()?.SupportsAdContinue != true || ResolveGateHealth()?.IsBroken == true)
+        {
+            TriggerGameOver();
+            return;
+        }
+
+        RecordBestScore();
+        StopObstacleSpeedChanges();
+        awaitingAdContinue = true;
+        gameOverSpeedRoutine = StartCoroutine(GameOverSlowStop());
+        ScheduleGameOverUi();
+    }
+
+    public bool TryContinueWithAd()
+    {
+        if (!IsStageStoppedForAdContinue || ResolveGateHealth()?.IsBroken == true ||
+            ResolvePlayer()?.TryReviveAfterDeath() != true)
+            return false;
+
+        adContinueUsedThisRun = true;
+        ClearAdContinueOffer();
+        // Start at the obstacle slowdown speed. A live encounter can then continue at its normal pace.
+        stageSpeedMult = defaultStageSpeedMult * 0.2f;
+        obstacleRoutine = StartCoroutine(RecoverStageSpeed(defaultStageSpeedMult, ObstacleRecoveryTime));
+        return true;
+    }
+
+    private void ClearAdContinueOffer()
+    {
+        if (!awaitingAdContinue)
+            return;
+
+        if (gameOverSpeedRoutine != null)
+        {
+            StopCoroutine(gameOverSpeedRoutine);
+            gameOverSpeedRoutine = null;
+        }
+        awaitingAdContinue = false;
+    }
+
     public void TriggerGameOver()
     {
         if (gameOver) return;
+
+        CommitGameOver();
+        gameOverSpeedRoutine = StartCoroutine(GameOverSlowStop());
+        ScheduleGameOverUi();
+    }
+
+    private void CommitGameOver()
+    {
+        ClearAdContinueOffer();
         gameOver = true;
         RecordBestScore();
         AwardVillageArcadeRewardsOnce();
         OnGameOver?.Invoke();
-        var player = ResolvePlayer();
-        if (player != null)
-            player.ClearChewingEffects();
+        StopObstacleSpeedChanges();
+    }
+
+    private void StopObstacleSpeedChanges()
+    {
+        ResolvePlayer()?.ClearChewingEffects();
 
         if (obstacleRoutine != null)
         {
@@ -874,12 +942,10 @@ public class GameData : MonoBehaviour
             StopCoroutine(speedTween);
             speedTween = null;
         }
+    }
 
-        if (gameOverSpeedRoutine != null)
-            StopCoroutine(gameOverSpeedRoutine);
-
-        gameOverSpeedRoutine = StartCoroutine(GameOverSlowStop());
-
+    private void ScheduleGameOverUi()
+    {
         if (gameOverUiRoutine != null)
             StopCoroutine(gameOverUiRoutine);
         gameOverUiRoutine = StartCoroutine(CoShowGameOverUIAfterDelay());
@@ -913,6 +979,7 @@ public class GameData : MonoBehaviour
         }
 
         stageSpeedMult = 0f;
+        gameOverSpeedRoutine = null;
     }
 
     private IEnumerator CoShowGameOverUIAfterDelay()
@@ -920,9 +987,11 @@ public class GameData : MonoBehaviour
         float delay = Mathf.Max(0f, gameOverUiDelay);
         if (delay > 0f)
             yield return new WaitForSecondsRealtime(delay);
+        while (awaitingAdContinue && gameOverSpeedRoutine != null)
+            yield return null;
 
         var ui = ResolveGameOverUi();
-        if (ui != null && gameOver)
+        if (ui != null && (gameOver || awaitingAdContinue))
             ui.Show();
 
         gameOverUiRoutine = null;
@@ -948,7 +1017,7 @@ public class GameData : MonoBehaviour
 
     public void HandleTrainObstacleHit(int oxygenPenalty = 1)
     {
-        if (oxygenPenalty <= 0)
+        if (oxygenPenalty <= 0 || IsStageStoppedForAdContinue)
             return;
 
         SpendO2(oxygenPenalty);
@@ -1140,6 +1209,10 @@ public class GameData : MonoBehaviour
 
     private void SuspendForNonArcadeScene()
     {
+        if (awaitingAdContinue)
+            CommitGameOver();
+
+        adContinueUsedThisRun = false;
         GameplayFramePacing.Release(this);
         arcadeSceneActive = false;
         gameOver = true;

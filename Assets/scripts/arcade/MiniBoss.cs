@@ -919,10 +919,11 @@ public class MiniBoss : MonoBehaviour
 
     private bool ShouldEnterSteadyState()
     {
-        if (GameData.Instance == null)
+        GameData data = GameData.Instance;
+        if (data == null)
             return false;
 
-        return GameData.Instance.gameOver || GameData.Instance.GetStageSpeedMult() <= 0f;
+        return data.gameOver || (!data.CanContinueWithAd && data.GetStageSpeedMult() <= 0f);
     }
 
     private bool IsGateCollider(Collider2D other)

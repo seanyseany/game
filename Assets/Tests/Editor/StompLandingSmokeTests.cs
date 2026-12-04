@@ -143,6 +143,55 @@ public sealed class StompLandingSmokeTests
         }
     }
 
+    [UnityTest] public IEnumerator PlayerOneRageFloorAttackPlaysLandBetweenRapidInputs()
+    {
+        var hero = CreatePlayer(1, true);
+        const string clips = "Assets/sprites/Arcade/";
+        var controller = new AnimatorOverrideController(hero.anim.runtimeAnimatorController);
+        controller[AssetDatabase.LoadAssetAtPath<AnimationClip>(clips + "base_attack.anim")] =
+            AssetDatabase.LoadAssetAtPath<AnimationClip>(clips + "player1rage_attackNew.anim");
+        controller[AssetDatabase.LoadAssetAtPath<AnimationClip>(clips + "base_land.anim")] =
+            AssetDatabase.LoadAssetAtPath<AnimationClip>(clips + "player1rage_land.anim");
+        hero.anim.runtimeAnimatorController = controller;
+        hero.landDuration = 0.1f;
+        hero.anim.Rebind();
+        hero.anim.Update(0f);
+
+        const int expectedCycles = 3;
+        int attacks = 0;
+        int landings = 0;
+        int previousState = 0;
+        float deadline = Time.time + 2f;
+        while (landings < expectedCycles && Time.time < deadline)
+        {
+            Invoke(hero, "SyncGroundedState");
+            Invoke(hero, "RecoverGroundedStompState");
+            Attack(hero);
+            yield return null;
+
+            AnimatorStateInfo state = hero.anim.GetCurrentAnimatorStateInfo(0);
+            if (state.shortNameHash == previousState)
+                continue;
+
+            previousState = state.shortNameHash;
+            if (state.IsName("Base Attack"))
+            {
+                Assert.AreEqual(landings, attacks);
+                attacks++;
+            }
+            else if (state.IsName("Base Land"))
+            {
+                Assert.AreEqual(landings + 1, attacks);
+                landings++;
+            }
+        }
+
+        Assert.AreEqual(expectedCycles, landings);
+        AssertSmoke(hero, expectedCycles);
+        Object.Destroy(hero.gameObject);
+        Object.Destroy(controller);
+    }
+
     [UnityTest] public IEnumerator PhysicalFloorImpactEmitsOnceWithJumpAndAttackHeldOrReleased()
     {
         foreach (int type in new[] { 1, 5 })

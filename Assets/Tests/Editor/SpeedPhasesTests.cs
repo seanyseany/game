@@ -182,6 +182,83 @@ public sealed class SpeedPhasesTests
     }
 
     [UnityTest]
+    public IEnumerator TrainBodyMovesWithMoverSpeedAndLegsStopAtZero()
+    {
+        yield return null;
+        var hero = new GameObject("Train test player", typeof(Rigidbody2D), typeof(Animator), typeof(Player));
+        Train train = MakeTrain();
+        train.normalRandomMinOffset = train.normalRandomMaxOffset = 5f;
+        train.normalRandomMoveDuration = 5f;
+        Train retreatingTrain = MakeTrain();
+        var mover = new GameObject("Stage mover").AddComponent<Mover>();
+        var leg = new GameObject("Train leg").AddComponent<MechaLeg>();
+        leg.smooth = 5f;
+
+        var trainUpdate = typeof(Train).GetMethod("Update", Private);
+        var moverUpdate = typeof(Mover).GetMethod("Update", Private);
+        var legUpdate = typeof(MechaLeg).GetMethod("Update", Private);
+        var retreat = (IEnumerator)typeof(Train).GetMethod("MoveRageBodyX", Private)
+            .Invoke(retreatingTrain, new object[] { -5f, 5f });
+
+        foreach (float multiplier in new[] { 1f, 0.5f, 0f, 0.5f, 1f })
+        {
+            data.stageSpeedMult = multiplier;
+            float trainX = train.transform.localPosition.x;
+            float retreatX = retreatingTrain.transform.localPosition.x;
+            float moverX = mover.transform.position.x;
+            trainUpdate.Invoke(train, null);
+            moverUpdate.Invoke(mover, null);
+            legUpdate.Invoke(leg, null);
+            Assert.IsTrue(retreat.MoveNext());
+
+            float moverDistance = moverX - mover.transform.position.x;
+            Assert.AreEqual(Time.deltaTime * multiplier, moverDistance, 0.0001f);
+            Assert.AreEqual(moverDistance, train.transform.localPosition.x - trainX, 0.0001f);
+            Assert.AreEqual(moverDistance, retreatX - retreatingTrain.transform.localPosition.x, 0.0001f);
+            if (multiplier == 0f)
+                Assert.AreEqual(0f, leg.GetComponent<Animator>().speed);
+        }
+
+        hero.SetActive(false);
+    }
+
+    [UnityTest]
+    public IEnumerator TrainParticleEmissionFollowsStageSpeedWithoutCompounding()
+    {
+        var go = new GameObject("Train");
+        go.SetActive(false);
+        Train train = go.AddComponent<Train>();
+        var body = new GameObject("body").transform;
+        body.SetParent(go.transform);
+        var particles = new ParticleSystem[4];
+        for (int i = 0; i < particles.Length; i++)
+        {
+            var child = new GameObject($"Particle System ({i + 2})");
+            child.transform.SetParent(body);
+            particles[i] = child.AddComponent<ParticleSystem>();
+            var emission = particles[i].emission;
+            emission.rateOverTime = 5f + i;
+            emission.rateOverDistance = 2f + i;
+        }
+        typeof(Train).GetField("speedScaledParticles", Private).SetValue(train, new[] { particles[0], particles[1] });
+        go.SetActive(true);
+
+        var update = typeof(Train).GetMethod("Update", Private);
+        foreach (float multiplier in new[] { 1f, 0.5f, 0f, 0.5f, 1f })
+        {
+            data.stageSpeedMult = multiplier;
+            update.Invoke(train, null);
+            for (int i = 0; i < particles.Length; i++)
+            {
+                Assert.AreEqual((5f + i) * multiplier, particles[i].emission.rateOverTimeMultiplier);
+                Assert.AreEqual((2f + i) * multiplier, particles[i].emission.rateOverDistanceMultiplier);
+                Assert.AreEqual(1f, particles[i].main.simulationSpeed);
+            }
+        }
+        yield break;
+    }
+
+    [UnityTest]
     public IEnumerator TrainMovesBackDuringSpeedPhaseAndReturnsOnSlowdownAndPhaseEnd()
     {
         Train train = MakeTrain();
@@ -386,7 +463,7 @@ public sealed class SpeedPhasesTests
     }
 
     [UnityTest]
-    public IEnumerator PauseAndMachineGunHoldTheSequenceWhileRageInterruptsItSafely()
+    public IEnumerator PauseAndMachineGunHoldTheSequence()
     {
         Begin();
         var trigger = LastObject.GetComponentInChildren<PhaseEndTrigger>();
@@ -400,211 +477,139 @@ public sealed class SpeedPhasesTests
         Call("HandleMachineGunSequenceEnd");
         Assert.AreEqual(3, Active.Count);
         Assert.IsTrue(manager.IsSpeedPhaseSequenceActive);
-        manager.rageStagePrefabs = new[] { normal };
-        Call("StartRagePhaseSpawn");
-        Assert.IsFalse(manager.IsSpeedPhaseSequenceActive);
-        Assert.AreEqual(1f, manager.SpecialPhaseSpeedMultiplier);
-        int count = Active.Count;
-        manager.OnPhasePassed(trigger);
-        Assert.AreEqual(count, Active.Count);
         manager.ResetState();
         yield return null;
     }
 
     [UnityTest]
-    public IEnumerator RageAtEverySpeedSequenceStepReplaysFromIntroAfterExactlyTwoNormalPasses()
+    public IEnumerator RageDefersTheNextSpawnAtEveryStepOfTheSpeedSequence()
     {
-        manager.rageStagePrefabs = new[] { MakePhase("Rage phase") };
-        manager.ragePhaseDuration = 0f;
-        // Cover the waiting intro, every random phase, and the spawned outro.
+        // Cover the waiting intro, each random phase, and the spawned outro.
         for (int step = 0; step <= settings.phaseSpawnCount + 1; step++)
         {
             manager.ResetState();
+            data.rageMode = false;
             Begin(false);
             for (int i = 0; i < step; i++) PassLastPhase();
-            var interruptedTrigger = LastObject.GetComponentInChildren<PhaseEndTrigger>();
-            StartTestRage();
-            Assert.IsFalse(manager.IsSpeedPhaseSequenceActive);
-            Assert.AreEqual(1f, manager.SpecialPhaseSpeedMultiplier);
-            Assert.AreEqual(1, manager.GetPhaseSpawnCount());
+            GameObject current = LastObject;
             int count = Active.Count;
-            manager.OnPhasePassed(interruptedTrigger);
-            Assert.AreEqual(count, Active.Count, "Interrupted speed triggers cannot spawn rage or recovery phases.");
+            float speedMultiplier = manager.SpecialPhaseSpeedMultiplier;
 
-            // Ending rage alone cannot skip the final rage phase's detector.
-            var rageTrigger = LastObject.GetComponentInChildren<PhaseEndTrigger>();
-            data.rageMode = false;
-            yield return null;
-            yield return null;
-            Assert.AreEqual(count, Active.Count);
-            yield return FinishTestRage();
-            Assert.AreEqual(2, manager.GetPhaseSpawnCount());
-            var firstNormal = LastObject.GetComponentInChildren<PhaseEndTrigger>();
-            manager.OnPhasePassed();
-            manager.OnPhasePassed(normal.GetComponentInChildren<PhaseEndTrigger>(true));
-            manager.OnPhasePassed(rageTrigger);
-            Assert.AreEqual(2, manager.GetPhaseSpawnCount(), "Only the current recovery normal may advance the replay.");
-            PassLastPhase();
-            Assert.AreSame(normal, Prefabs[LastObject]);
-            Assert.AreEqual(3, manager.GetPhaseSpawnCount());
-            count = Active.Count;
-            manager.OnPhasePassed(firstNormal);
-            Assert.AreEqual(count, Active.Count, "Duplicate recovery passes cannot skip the second normal.");
-            PassLastPhase();
-            Assert.AreSame(settings.startPhasePrefab, Prefabs[LastObject]);
+            data.ActivateRageMode(15f);
             Assert.IsTrue(manager.IsSpeedPhaseSequenceActive);
-            Assert.AreEqual(1f, manager.SpecialPhaseSpeedMultiplier);
-            Assert.AreEqual(3, manager.GetPhaseSpawnCount(), "Replaying the selected special must not consume another stage slot.");
+            Assert.AreEqual(speedMultiplier, manager.SpecialPhaseSpeedMultiplier);
+            Assert.AreEqual(1, manager.GetPhaseSpawnCount());
+            Assert.AreEqual(count, Active.Count);
+            Assert.AreSame(current, LastObject);
+
             PassLastPhase();
-            Assert.AreEqual(settings.speedMultiplier, manager.SpecialPhaseSpeedMultiplier);
-            for (int i = 0; i < settings.phaseSpawnCount; i++)
+            Assert.AreEqual(count, Active.Count);
+            bool passedOutro = step > settings.phaseSpawnCount;
+            Assert.AreEqual(!passedOutro, manager.IsSpeedPhaseSequenceActive);
+
+            data.rageMode = false;
+            Call("Update");
+            Assert.AreEqual(count + 1, Active.Count);
+
+            if (!passedOutro)
             {
-                CollectionAssert.Contains(settings.phasePrefabs, Prefabs[LastObject]);
+                for (int i = step + 1; i <= settings.phaseSpawnCount; i++)
+                    PassLastPhase();
+                Assert.AreSame(settings.endPhasePrefab, Prefabs[LastObject]);
                 PassLastPhase();
             }
-            Assert.AreSame(settings.endPhasePrefab, Prefabs[LastObject]);
-            Assert.IsTrue(manager.IsSpeedPhaseSequenceActive);
-            PassLastPhase();
+
             Assert.IsFalse(manager.IsSpeedPhaseSequenceActive);
             Assert.AreSame(normal, Prefabs[LastObject]);
-            Assert.AreEqual(4, manager.GetPhaseSpawnCount());
+            Assert.AreEqual(2, manager.GetPhaseSpawnCount());
         }
+        yield break;
     }
 
     [UnityTest]
-    public IEnumerator BossThresholdOnOriginalSpecialOrEitherRecoveryNormalWaitsForReplayedOutro()
+    public IEnumerator BossCanFinishDuringRageAndDeferItsNextPhase()
     {
         manager.speedUp1 = manager.speedUp2 = 0;
-        manager.rageStagePrefabs = new[] { MakePhase("Boss recovery rage phase") };
-        manager.ragePhaseDuration = 0f;
+        manager.speedUp3 = 1;
         manager.bossResumeDelay = 0.01f;
         var stage4 = MakePhase("Post-boss stage 4 phase");
         manager.stage4PhasePrefabs = new[] { stage4 };
-        for (int threshold = 1; threshold <= 3; threshold++)
+        Cycles[3] = new List<GameObject> { settings.gameObject };
+        Call("SpawnPhase");
+
+        for (int i = 0; i <= settings.phaseSpawnCount; i++)
         {
-            manager.ResetState();
-            typeof(GameData).GetField("bossStage3Triggered", Private).SetValue(data, false);
-            manager.speedUp3 = threshold;
-            Cycles[3] = new List<GameObject> { settings.gameObject };
-            Call("SpawnPhase");
-            StartTestRage();
-            yield return FinishTestRage();
+            Assert.AreEqual(3, Call("GetCurrentPhaseStage"));
             PassLastPhase();
-            Assert.AreSame(normal, Prefabs[LastObject]);
-            Assert.AreEqual(3, manager.GetPhaseSpawnCount());
-            Assert.AreEqual(3, Call("GetCurrentPhaseStage"), "Recovery must not switch to stage 4 before the boss.");
-            PassLastPhase();
-            Assert.AreSame(settings.startPhasePrefab, Prefabs[LastObject]);
             AssertBossNotStarted();
-            Assert.IsFalse(manager.IsStageLoopStopped(), "A deferred boss cannot pause the replay.");
-            for (int i = 0; i <= settings.phaseSpawnCount; i++)
-            {
-                PassLastPhase();
-                AssertBossNotStarted();
-            }
-            Assert.AreSame(settings.endPhasePrefab, Prefabs[LastObject]);
-            Assert.AreEqual(3, manager.GetPhaseSpawnCount());
-            int count = Active.Count;
-            var outro = LastObject.GetComponentInChildren<PhaseEndTrigger>();
-            PassLastPhase();
-            Assert.IsTrue((bool)typeof(StageManager).GetField("bossRunning", Private).GetValue(manager));
-            manager.OnPhasePassed(outro);
-            Assert.AreEqual(count, Active.Count, "The boss starts after the outro without spawning an extra normal.");
-            float deadline = Time.time + 2f;
-            while (!(bool)typeof(StageManager).GetField("postBossMixedPhaseUnlocked", Private).GetValue(manager) && Time.time < deadline)
-                yield return null;
-            Assert.AreEqual(104, Call("GetCurrentPhaseStage"));
-            CollectionAssert.Contains(new[] { normal, stage4 }, Prefabs[LastObject]);
         }
+
+        Assert.AreSame(settings.endPhasePrefab, Prefabs[LastObject]);
+        Assert.AreEqual(1, manager.GetPhaseSpawnCount());
+        int count = Active.Count;
+        var outro = LastObject.GetComponentInChildren<PhaseEndTrigger>();
+        data.ActivateRageMode(15f);
+        PassLastPhase();
+        Assert.IsTrue((bool)typeof(StageManager).GetField("bossRunning", Private).GetValue(manager));
+        manager.OnPhasePassed(outro);
+        Assert.AreEqual(count, Active.Count, "The boss starts after the outro without spawning an extra normal.");
+        float deadline = Time.time + 2f;
+        while (!(bool)typeof(StageManager).GetField("postBossMixedPhaseUnlocked", Private).GetValue(manager) && Time.time < deadline)
+            yield return null;
+        Assert.AreEqual(104, Call("GetCurrentPhaseStage"));
+        Assert.AreEqual(count, Active.Count);
+        data.rageMode = false;
+        Call("Update");
+        Assert.AreEqual(count + 1, Active.Count);
+        CollectionAssert.Contains(new[] { normal, stage4 }, Prefabs[LastObject]);
     }
 
     [UnityTest]
-    public IEnumerator RepeatedRageDuringEitherNormalOrReplayedSpeedRestartsTheTwoNormalGap()
+    public IEnumerator ReservedBossAllowsDeferredSpeedPhaseSpawnsToResume()
     {
-        manager.rageStagePrefabs = new[] { MakePhase("Repeated rage phase") };
-        manager.ragePhaseDuration = 0f;
-        for (int repeatAt = 0; repeatAt < 3; repeatAt++)
-        {
-            manager.ResetState();
-            Begin();
-            StartTestRage();
-            yield return FinishTestRage();
-            if (repeatAt >= 1) PassLastPhase();
-            if (repeatAt == 2)
-            {
-                PassLastPhase();
-                PassLastPhase();
-            }
-            int count = manager.GetPhaseSpawnCount();
-            StartTestRage();
-            yield return FinishTestRage();
-            Assert.AreEqual(count + 1, manager.GetPhaseSpawnCount());
-            PassLastPhase();
-            Assert.AreSame(normal, Prefabs[LastObject]);
-            Assert.AreEqual(count + 2, manager.GetPhaseSpawnCount());
-            PassLastPhase();
-            Assert.AreSame(settings.startPhasePrefab, Prefabs[LastObject]);
-            Assert.AreEqual(count + 2, manager.GetPhaseSpawnCount());
-            for (int i = 0; i < settings.phaseSpawnCount + 2; i++) PassLastPhase();
-            Assert.IsFalse(manager.IsSpeedPhaseSequenceActive);
-            Assert.AreSame(normal, Prefabs[LastObject]);
-        }
-    }
-
-    [UnityTest]
-    public IEnumerator BossRequestsDuringRageAndReplayedIntroOrOutroCannotInterruptRecovery()
-    {
-        manager.rageStagePrefabs = new[] { MakePhase("Deferred boss rage phase") };
-        manager.ragePhaseDuration = 0f;
-        for (int requestAt = 0; requestAt < 3; requestAt++)
-        {
-            manager.ResetState();
-            Begin();
-            StartTestRage();
-            if (requestAt == 0) manager.TriggerBossEncounter(3);
-            yield return FinishTestRage();
-            PassLastPhase();
-            PassLastPhase();
-            if (requestAt == 1) manager.QueueBossEncounterAfterMachineGun(3);
-            AssertBossNotStarted();
-            for (int i = 0; i <= settings.phaseSpawnCount; i++) PassLastPhase();
-            Assert.AreSame(settings.endPhasePrefab, Prefabs[LastObject]);
-            if (requestAt == 2) manager.TriggerBossEncounter(3);
-            AssertBossNotStarted();
-            PassLastPhase();
-            Assert.IsTrue((bool)typeof(StageManager).GetField("bossRunning", Private).GetValue(manager));
-        }
-    }
-
-    [UnityTest]
-    public IEnumerator RecoveryRespectsGameplayAndMachineGunPausesAndCancellationClearsReplayAndBoss()
-    {
-        manager.rageStagePrefabs = new[] { MakePhase("Paused recovery rage phase") };
-        manager.ragePhaseDuration = 0f;
-        Begin();
-        StartTestRage();
-        yield return FinishTestRage();
-        manager.SetGameplayPause(true);
+        Cycles[1] = new List<GameObject> { normal };
+        Call("SpawnPhase");
+        LastObject.tag = "MachineGunStage";
+        manager.TriggerBossEncounter(3);
+        Cycles[3] = new List<GameObject> { settings.gameObject };
+        data.NotifyMachineGunSequenceStarted();
         PassLastPhase();
-        Assert.AreEqual(2, manager.GetPhaseSpawnCount());
-        manager.SetGameplayPause(false);
-        Call("HandleMachineGunSequenceStart");
-        PassLastPhase();
-        Assert.AreEqual(2, manager.GetPhaseSpawnCount());
-        Call("HandleMachineGunSequenceEnd");
-        Assert.AreEqual(3, manager.GetPhaseSpawnCount());
-        PassLastPhase();
+        data.NotifyMachineGunSequenceEnded();
         Assert.AreSame(settings.startPhasePrefab, Prefabs[LastObject]);
 
+        data.ActivateRageMode(15f);
+        PassLastPhase();
+        Assert.AreSame(settings.startPhasePrefab, Prefabs[LastObject]);
+        data.rageMode = false;
+        Call("Update");
+        CollectionAssert.Contains(settings.phasePrefabs, Prefabs[LastObject]);
+        for (int i = 0; i < settings.phaseSpawnCount; i++) PassLastPhase();
+        Assert.AreSame(settings.endPhasePrefab, Prefabs[LastObject]);
+
+        data.ActivateRageMode(15f);
+        PassLastPhase();
+        Assert.AreSame(settings.endPhasePrefab, Prefabs[LastObject]);
+        data.rageMode = false;
+        Call("Update");
+        Assert.AreSame(normal, Prefabs[LastObject]);
+        PassLastPhase();
+        Assert.IsTrue((bool)typeof(StageManager).GetField("bossRunning", Private).GetValue(manager));
+        yield break;
+    }
+
+    [UnityTest]
+    public IEnumerator SpeedSequenceCancellationClearsADeferredBossDuringRage()
+    {
         for (int cancellation = 0; cancellation < 4; cancellation++)
         {
             manager.ResetState();
             data.gameOver = false;
             Begin();
-            StartTestRage();
+            data.ActivateRageMode(15f);
             manager.TriggerBossEncounter(3);
-            yield return FinishTestRage();
+            Assert.AreEqual(3, typeof(StageManager).GetField("deferredSpeedPhaseBossStage", Private).GetValue(manager));
             var stale = LastObject.GetComponentInChildren<PhaseEndTrigger>();
+            PassLastPhase();
             if (cancellation == 0) manager.ResetState();
             else if (cancellation == 1) manager.StopStageLoop();
             else if (cancellation == 2) manager.enabled = false;
@@ -613,39 +618,22 @@ public sealed class SpeedPhasesTests
                 data.gameOver = true;
                 GameData.OnGameOver?.Invoke();
             }
-            Assert.IsNull(typeof(StageManager).GetField("interruptedSpeedPhaseSettings", Private).GetValue(manager));
+
             Assert.AreEqual(0, typeof(StageManager).GetField("deferredSpeedPhaseBossStage", Private).GetValue(manager));
             Assert.IsFalse(manager.IsSpeedPhaseSequenceActive);
             manager.OnPhasePassed(stale);
             Assert.IsFalse(manager.IsSpeedPhaseSequenceActive);
             AssertBossNotStarted();
             manager.enabled = true;
+            int count = Active.Count;
+            data.gameOver = false;
+            data.rageMode = false;
+            Call("Update");
+            Assert.AreEqual(count, Active.Count);
         }
         data.gameOver = false;
         manager.ResetState();
-    }
-
-    private void StartTestRage()
-    {
-        data.rageMode = true;
-        GameData.OnRageStart?.Invoke();
-    }
-
-    private IEnumerator FinishTestRage()
-    {
-        data.rageMode = false;
-        float deadline = Time.time + 2f;
-        while (typeof(StageManager).GetField("currentSpawnMode", Private).GetValue(manager).ToString() != "Cooldown" && Time.time < deadline)
-            yield return null;
-        Assert.AreEqual("Cooldown", typeof(StageManager).GetField("currentSpawnMode", Private).GetValue(manager).ToString());
-        Assert.Greater(Active.Count, 0, "The last rage phase must still be waiting for its detector.");
-        PassLastPhase();
-        deadline = Time.time + 2f;
-        while (Active.Count > 0 && Prefabs[LastObject] != normal && Time.time < deadline)
-            yield return null;
-        Assert.Greater(Active.Count, 0, "Recovery must retain its current phase.");
-        Assert.AreSame(normal, Prefabs[LastObject], "Rage completion must resume with the first recovery normal.");
-        AssertBossNotStarted();
+        yield break;
     }
 
     private void PassLastPhase() => manager.OnPhasePassed(LastObject.GetComponentInChildren<PhaseEndTrigger>());
@@ -2458,7 +2446,7 @@ public sealed class SpeedPhasesTests
     }
 
     [UnityTest]
-    public IEnumerator ExitSpeedHoldsForOneAndAHalfGameplaySecondsAndCancelsOnResetDisableGameOverOrRage()
+    public IEnumerator ExitSpeedHoldUsesGameplayTimeAndSurvivesRageActivation()
     {
         for (int mode = 0; mode < 5; mode++)
         {
@@ -2485,10 +2473,15 @@ public sealed class SpeedPhasesTests
                     GameData.OnGameOver?.Invoke();
                     data.gameOver = false;
                     break;
-                case 4: Call("InterruptSpeedPhaseSequenceForRage"); break;
+                case 4:
+                    data.ActivateRageMode(15f);
+                    Assert.AreEqual(settings.speedMultiplier, manager.SpecialPhaseSpeedMultiplier);
+                    AdvanceExitHold(0.02f);
+                    break;
             }
             Assert.AreEqual(1f, manager.SpecialPhaseSpeedMultiplier);
-            Assert.AreEqual(0.8f, data.GetStageSpeedMult(), 0.0001f);
+            float expectedSpeed = data.rageMode ? data.defaultStageSpeedMult * data.rageSpeedFactor : 0.8f;
+            Assert.AreEqual(expectedSpeed, data.GetStageSpeedMult(), 0.0001f);
             manager.ResetState();
         }
         yield break;

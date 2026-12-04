@@ -68,6 +68,7 @@ public class Mana : MonoBehaviour, IReinitializable
     {
         if (collected) return;
         collected = true;
+        ItemBossDrop.BeginPickup(this);
 
         col.enabled = false;
         if (collectRoutine != null)
@@ -95,6 +96,8 @@ public class Mana : MonoBehaviour, IReinitializable
         sr.color = new Color(startColor.r, startColor.g, startColor.b, 0f);
 
         collectRoutine = null;
+        if (ItemBossDrop.TryReturnReward(this))
+            yield break;
 
         if (IsPhaseOwnedMana())
         {

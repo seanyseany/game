@@ -5,12 +5,12 @@ using NUnit.Framework;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.TestTools;
-using Object = UnityEngine.Object;
 
 public sealed class RagePhaseSpawnTests
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private StageManager manager;
+    private GameData data;
     private Collider2D detector;
     private float previousTimeScale;
 
@@ -20,15 +20,17 @@ public sealed class RagePhaseSpawnTests
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         yield return new EnterPlayMode();
         previousTimeScale = Time.timeScale;
-        manager = new GameObject("Rage spawn regression").AddComponent<StageManager>();
+        data = new GameObject("Game data").AddComponent<GameData>();
+        data.enabled = false;
+        typeof(GameData).GetField("arcadeSceneActive", Private).SetValue(data, true);
+        manager = new GameObject("Phase manager").AddComponent<StageManager>();
         manager.initialPoolSizePerPrefab = 0;
         manager.phaseBaseSpeed = 0f;
-        manager.ragePhaseDuration = 1000f;
-        var phase = new GameObject("Rage phase template");
+        manager.speedUp1 = 100;
+        var phase = new GameObject("Normal phase template");
         phase.SetActive(false);
         var end = new GameObject("End", typeof(BoxCollider2D), typeof(PhaseEndTrigger));
         end.transform.SetParent(phase.transform, false);
-        manager.rageStagePrefabs = new[] { phase };
         manager.stage1PhasePrefabs = new[] { phase };
         Call("InitPools");
         manager.ResetState();
@@ -36,7 +38,7 @@ public sealed class RagePhaseSpawnTests
         sensor.transform.position = Vector3.left * 1000f;
         sensor.GetComponent<Rigidbody2D>().bodyType = RigidbodyType2D.Kinematic;
         detector = sensor.GetComponent<Collider2D>();
-        Call("StartRagePhaseSpawn");
+        Call("SpawnPhase");
     }
 
     [UnityTearDown]
@@ -47,66 +49,151 @@ public sealed class RagePhaseSpawnTests
     }
 
     [UnityTest]
-    public IEnumerator OldRageTriggerCannotSpawnASecondPhaseWhenItReactivatesAfterTenSeconds()
+    public IEnumerator DuplicateTriggersQueueOnlyOneSuccessorDuringRage()
     {
         Time.timeScale = 20f;
         PhaseEndTrigger first = Latest;
         Contact(first);
+        data.ActivateRageMode(1000f);
         float deadline = Time.time + 11f;
         while (Time.time < deadline) yield return null;
         yield return null;
         int before = Active.Count;
         Contact(Latest);
         Contact(first);
+        Assert.AreEqual(before, Active.Count);
+        FinishRage();
         Assert.AreEqual(before + 1, Active.Count,
-            "An old rage phase and the current phase must not both spawn a successor in the same frame.");
+            "An old phase and the current phase must not both queue a successor.");
         Assert.IsFalse(first.GetComponent<Collider2D>().enabled, "A phase end must stay consumed until pool reactivation.");
     }
 
     [UnityTest]
-    public IEnumerator DuplicatePassesAndResumePathsNeverAddTwoPendingRagePhases()
+    public IEnumerator RageDefersTheSuccessorEvenIfThePreviousPhaseDespawns()
     {
-        for (int i = 0; i < 12; i++)
-        {
-            PhaseEndTrigger current = Latest;
-            int before = Active.Count;
-            manager.OnPhasePassed(current);
-            manager.OnPhasePassed(current);
-            Call("EnsureRagePhasePresence");
-            manager.SetGameplayPause(false);
-            Assert.AreEqual(before + 1, Active.Count, "Each rage phase may spawn exactly one successor.");
-        }
-        int count = Active.Count;
-        Call("StartRagePhaseSpawn");
-        Assert.AreEqual(count, Active.Count, "Retriggering rage must reuse the phase already waiting for its detector.");
-        Call("HandleMachineGunSequenceStart");
-        manager.OnPhasePassed(Latest);
-        Assert.AreEqual(count, Active.Count);
-        Call("HandleMachineGunSequenceEnd");
-        Assert.AreEqual(count + 1, Active.Count, "Machinegun resume spawns one successor after a recorded pass.");
-        Call("EnsureRagePhasePresence");
+        PhaseEndTrigger current = Latest;
+        data.ActivateRageMode(15f);
+        Assert.IsTrue(data.rageMode);
+        Assert.IsTrue(manager.IsStageLoopStopped());
+        Assert.AreSame(current, Latest);
+        Assert.AreEqual(1, manager.GetPhaseSpawnCount());
+
+        manager.SetGameplayPause(true);
+        manager.OnPhasePassed(current);
+        Assert.AreEqual(1, manager.GetPhaseSpawnCount());
         manager.SetGameplayPause(false);
-        Assert.AreEqual(count + 1, Active.Count);
+        Assert.AreSame(current, Latest);
+
+        Contact(current);
+        manager.OnPhasePassed(current);
+        Assert.AreEqual(1, manager.GetPhaseSpawnCount());
+        Despawn(current);
+        Assert.AreEqual(0, Active.Count);
+
+        FinishRage();
+        Assert.IsFalse(manager.IsStageLoopStopped());
+        Assert.AreEqual(2, manager.GetPhaseSpawnCount());
+        Contact(Latest);
+        Assert.AreEqual(3, manager.GetPhaseSpawnCount());
         yield break;
     }
 
     [UnityTest]
-    public IEnumerator ReturnedRagePhaseEndWorksAgainWhenItsPoolObjectIsReused()
+    public IEnumerator RageEndWaitsForTheCurrentPhaseIfItsDetectorHasNotPassed()
+    {
+        PhaseEndTrigger current = Latest;
+        data.ActivateRageMode(15f);
+        FinishRage();
+        Assert.AreSame(current, Latest);
+        Assert.AreEqual(1, manager.GetPhaseSpawnCount());
+        Contact(current);
+        Assert.AreEqual(2, manager.GetPhaseSpawnCount());
+        yield break;
+    }
+
+    [UnityTest]
+    public IEnumerator MachineGunEndDefersTheNextPhaseWhileRageIsActive()
+    {
+        Call("HandleMachineGunSequenceStart");
+        data.ActivateRageMode(15f);
+        Contact(Latest);
+        Assert.AreEqual(1, manager.GetPhaseSpawnCount());
+        Call("HandleMachineGunSequenceEnd");
+        Assert.AreEqual(1, manager.GetPhaseSpawnCount());
+        FinishRage();
+        Assert.AreEqual(2, manager.GetPhaseSpawnCount());
+        Contact(Latest);
+        Assert.AreEqual(3, manager.GetPhaseSpawnCount());
+        yield break;
+    }
+
+    [UnityTest]
+    public IEnumerator ExtraPhaseBeforeBossWaitsForRageToEnd()
+    {
+        manager.stage3PhasePrefabs = manager.stage1PhasePrefabs;
+        Latest.transform.parent.tag = "MachineGunStage";
+        manager.TriggerBossEncounter(3);
+        data.NotifyMachineGunSequenceStarted();
+        data.ActivateRageMode(15f);
+        Contact(Latest);
+        data.NotifyMachineGunSequenceEnded();
+
+        Assert.AreEqual(1, Active.Count);
+        FinishRage();
+        Assert.AreEqual(2, Active.Count);
+        Assert.AreEqual(1, manager.GetPhaseSpawnCount());
+        Contact(Latest);
+        Assert.IsTrue((bool)typeof(StageManager).GetField("bossRunning", Private).GetValue(manager));
+        yield break;
+    }
+
+    [UnityTest]
+    public IEnumerator SkippedMachineGunDoesNotBlockAQueuedBossDuringRage()
+    {
+        Latest.transform.parent.tag = "MachineGunStage";
+        manager.TriggerBossEncounter(3);
+        data.ActivateRageMode(15f);
+        Assert.IsFalse(data.TriggerMachineGun());
+
+        Contact(Latest);
+
+        Assert.IsTrue((bool)typeof(StageManager).GetField("bossRunning", Private).GetValue(manager));
+        yield break;
+    }
+
+    [UnityTest]
+    public IEnumerator ReturnedPhaseEndWorksAgainAfterRageWhenItsPoolObjectIsReused()
     {
         PhaseEndTrigger first = Latest;
         GameObject firstRoot = first.transform.parent.gameObject;
         Contact(first);
-        firstRoot.transform.position = Vector3.left * 100f;
-        typeof(StageManager).GetField("despawnCheckTimer", Private).SetValue(manager, 1f);
-        Call("Update");
+        data.ActivateRageMode(15f);
+        Despawn(first);
         Assert.IsFalse(firstRoot.activeSelf);
         Contact(Latest);
+        Assert.IsFalse(firstRoot.activeSelf);
+        FinishRage();
         Assert.AreSame(firstRoot, Latest.transform.parent.gameObject);
         Assert.IsTrue(Latest.GetComponent<Collider2D>().enabled, "Pool activation must reset the consumed detector.");
         int before = Active.Count;
         Contact(Latest);
         Assert.AreEqual(before + 1, Active.Count);
         yield break;
+    }
+
+    private void Despawn(PhaseEndTrigger trigger)
+    {
+        trigger.transform.parent.position = Vector3.left * 100f;
+        typeof(StageManager).GetField("despawnCheckTimer", Private).SetValue(manager, 1f);
+        Call("Update");
+    }
+
+    private void FinishRage()
+    {
+        typeof(GameData).GetField("rageEndTime", Private).SetValue(data, Time.time);
+        typeof(GameData).GetMethod("Update", Private).Invoke(data, null);
+        Assert.IsFalse(data.rageMode);
+        Call("Update");
     }
 
     private void Contact(PhaseEndTrigger trigger) => trigger.SendMessage("OnTriggerEnter2D", detector);

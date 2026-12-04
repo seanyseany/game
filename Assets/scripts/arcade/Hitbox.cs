@@ -20,10 +20,16 @@ public class Hitbox : MonoBehaviour
     private readonly HashSet<GameObject> hitTargets = new HashSet<GameObject>();
     private static readonly Dictionary<int, BossTargetRefs> bossTargetCache = new Dictionary<int, BossTargetRefs>(64);
     private Coroutine lifeCo;
+    private bool isPlayerAttack;
+    internal bool IsRageAttack { get; private set; }
+    internal int ItemBossAttackId { get; set; }
 
     void OnEnable()
     {
         hitTargets.Clear();
+        isPlayerAttack = false;
+        IsRageAttack = false;
+        ItemBossAttackId = 0;
         if (lifeCo != null) StopCoroutine(lifeCo);
         lifeCo = autoDespawnOnEnable ? StartCoroutine(CoLife()) : null;
     }
@@ -231,10 +237,17 @@ public class Hitbox : MonoBehaviour
         return tag == "Enemy" || tag == "Enemy-Slime" || tag == "Enemy-Vacteria";
     }
 
-    public void SetOwner(Player p)
+    public void SetOwner(Player p) => SetOwner(p, countsAsAttack: true);
+
+    internal void SetOwner(Player p, bool countsAsAttack)
     {
         Owner = p;
+        isPlayerAttack = p != null && countsAsAttack;
+        IsRageAttack = isPlayerAttack && p.IsRageModeActive();
     }
+
+    internal bool TryRegisterItemBossContact(GameObject target) =>
+        isActiveAndEnabled && isPlayerAttack && Owner != null && hitTargets.Add(target);
 
     private static float GetBossDamageMultiplier()
     {

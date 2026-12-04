@@ -204,7 +204,7 @@ public sealed class StageBackgroundTests
     }
 
     [UnityTest]
-    public IEnumerator SpecialRageTestMachineGunAndMiniBossSpawnsDoNotAdvanceNormalCount()
+    public IEnumerator SpecialTestMachineGunAndMiniBossSpawnsDoNotAdvanceNormalCount()
     {
         var special = new GameObject("Special phase");
         special.SetActive(false);
@@ -218,7 +218,6 @@ public sealed class StageBackgroundTests
         for (int i = 0; i < 6; i++)
         {
             Spawn(3, special);
-            Spawn(-1, normal, true);
             Spawn(0, normal);
             Spawn(3, machineGun);
             Spawn(3, miniBoss);
@@ -511,14 +510,13 @@ public sealed class StageBackgroundTests
         Assert.IsTrue(start == null, "Manager destruction must release prefab instances.");
     }
 
-    private void Spawn(int stage, GameObject prefab, bool rage = false)
+    private void Spawn(int stage, GameObject prefab)
     {
         Get<Dictionary<int, List<GameObject>>>("phaseShuffleByStage")[stage] = new List<GameObject> { prefab };
-        if (stage == -1) manager.rageStagePrefabs = new[] { prefab };
         if (stage == 0) manager.testPhasePrefabs = new[] { prefab };
         typeof(StageManager).GetMethod("SpawnPhaseInternal", Private, null,
-            new[] { typeof(int), typeof(bool), typeof(bool), typeof(bool), typeof(bool) }, null)
-            .Invoke(manager, new object[] { stage, rage, false, false, true });
+            new[] { typeof(int), typeof(bool), typeof(bool), typeof(bool) }, null)
+            .Invoke(manager, new object[] { stage, false, false, true });
     }
 
     private static IEnumerator WaitGameSeconds(float seconds)

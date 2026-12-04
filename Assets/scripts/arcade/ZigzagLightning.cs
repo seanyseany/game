@@ -1,7 +1,6 @@
 using UnityEngine;
 using System.Collections.Generic;
 
-[RequireComponent(typeof(BoxCollider2D))]
 [RequireComponent(typeof(Rigidbody2D))]
 [RequireComponent(typeof(SpriteRenderer))]
 public class ZigzagLightning : MonoBehaviour, IRageTransformPauseHandler
@@ -29,13 +28,22 @@ public class ZigzagLightning : MonoBehaviour, IRageTransformPauseHandler
 
     private Player owner;
     public Player Owner => owner;
+    internal bool IsRageAttack { get; private set; }
+    internal int ItemBossAttackId { get; set; }
     public void DespawnNow() => Despawn();
-    public void SetOwner(Player value) => owner = value;
+    public void SetOwner(Player value)
+    {
+        owner = value;
+        IsRageAttack = value != null && value.IsRageModeActive();
+    }
+
+    internal bool TryRegisterItemBossContact(GameObject target) =>
+        isActiveAndEnabled && owner != null && hitTargets.Add(target);
 
     private Animator animator;
     private AnimatorOverrideController attackAnimatorOverride;
     private AnimationClip originalAttackAnimation;
-    private BoxCollider2D hitCollider;
+    private Collider2D hitCollider;
     private float despawnAtTime = -1f;
     private float pausedRemainingLife = -1f;
     private readonly HashSet<GameObject> hitTargets = new HashSet<GameObject>();
@@ -51,13 +59,16 @@ public class ZigzagLightning : MonoBehaviour, IRageTransformPauseHandler
         rb.gravityScale = 0f;
         rb.simulated = true;
 
-        hitCollider = GetComponent<BoxCollider2D>();
-        hitCollider.isTrigger = true;
+        hitCollider = GetComponent<Collider2D>();
+        if (hitCollider != null)
+            hitCollider.isTrigger = true;
     }
 
     private void OnEnable()
     {
         owner = null;
+        IsRageAttack = false;
+        ItemBossAttackId = 0;
         hitTargets.Clear();
         if (hitCollider != null)
             hitCollider.enabled = colliderEnabledOnSpawn;

@@ -41,7 +41,7 @@ public class MechaLeg : MonoBehaviour
         float target = baseAnimSpeed * mult * Mathf.Max(0f, externalSpeedMultiplier);
 
         // 부드럽게 반영(선택)
-        if (smooth > 0f)
+        if (smooth > 0f && target != 0f)
             currentSpeed = Mathf.Lerp(currentSpeed, target, 1f - Mathf.Exp(-smooth * Time.deltaTime));
         else
             currentSpeed = target;

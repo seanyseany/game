@@ -22,8 +22,12 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
     public float normalRandomMaxOffset = 0.5f;
     [Min(0.01f)] public float normalRandomMoveDuration = 1f;
 
+    [Header("Speed-Scaled Particle Emission")]
+    [Tooltip("등록한 파티클과 트레인 안에서 같은 부모를 가진 파티클의 방출량에 속도 배율을 적용합니다.")]
+    [SerializeField] private ParticleSystem[] speedScaledParticles;
+
     [Header("Rage / Speed Phase Movement")]
-    [Tooltip("분노 시 후퇴 거리입니다. 정상 속도의 스피드 구간에서는 이 거리와 랜덤 이동 오프셋의 절반을 사용하며, 이동 시간은 동일합니다.")]
+    [Tooltip("분노 시 후퇴 거리입니다. 정상 속도의 스피드 구간에서는 이 거리와 랜덤 이동 오프셋의 절반을 사용합니다.")]
     [Min(0f)] public float ragePushBackDistance = 4f;
     [Min(0f)] public float ragePushBackDuration = 0.5f;
     [Tooltip("뒤로 밀린 위치를 기준으로 랜덤 이동할 X 오프셋 범위입니다.")]
@@ -68,6 +72,7 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
     private Vector3 initialTrainLocalPosition;
     private bool initialTrainLocalPositionCaptured;
     private MechaLeg[] mechaLegs = System.Array.Empty<MechaLeg>();
+    private readonly List<(ParticleSystem system, float rateOverTime, float rateOverDistance)> particleEmissionRates = new(4);
     private bool machineGunSequenceNotified;
     private readonly Dictionary<SpriteRenderer, Color> oxygenHitColors = new Dictionary<SpriteRenderer, Color>();
     private float oxygenHitFlashUntil = -1f;
@@ -76,6 +81,7 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
     {
         CaptureInitialTrainLocalPosition();
         CacheMechaLegsIfNeeded();
+        CacheParticleEmissionRates();
         Reinit();
     }
 
@@ -134,6 +140,7 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
         CacheMechaLegsIfNeeded();
         transform.localPosition = initialTrainLocalPosition;
         SetMechaLegSpeedMultiplier(1f);
+        UpdateParticleEmission(GetBodyMovementSpeedMultiplier());
 
         EnsureMachineGunInstance();
         EnsureMachineGunExtraBodyInstance(instantiatePrefab: false);
@@ -193,6 +200,8 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
 
     private void Update()
     {
+        float movementMultiplier = GetBodyMovementSpeedMultiplier();
+        UpdateParticleEmission(movementMultiplier);
         SyncPushBackMovement();
 
         GameData gameData = GameData.Instance;
@@ -205,6 +214,10 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
             return;
         }
 
+        float movementDelta = Time.deltaTime * movementMultiplier;
+        if (movementDelta <= 0f)
+            return;
+
         if (!normalMoveActive)
         {
             float minOffset = Mathf.Min(normalRandomMinOffset, normalRandomMaxOffset);
@@ -216,7 +229,7 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
         }
 
         float duration = Mathf.Max(0.01f, normalRandomMoveDuration);
-        normalMoveElapsed = Mathf.Min(normalMoveElapsed + Time.deltaTime, duration);
+        normalMoveElapsed = Mathf.Min(normalMoveElapsed + movementDelta, duration);
         normalBodyOffsetX = Mathf.Lerp(normalMoveStartX, normalMoveTargetX, normalMoveElapsed / duration);
         ApplyTrainBodyPosition();
         if (normalMoveElapsed >= duration)
@@ -237,7 +250,7 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
 
     private void SyncPushBackMovement()
     {
-        if (!isActiveAndEnabled || IsGateBroken())
+        if (!isActiveAndEnabled || IsGateBroken() || GetBodyMovementSpeedMultiplier() <= 0f)
             return;
 
         GameData gameData = GameData.Instance;
@@ -278,6 +291,62 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
         return GateHealth.Instance != null && GateHealth.Instance.IsBroken;
     }
 
+    private static float GetBodyMovementSpeedMultiplier()
+    {
+        if (GameData.Instance != null)
+            return Mathf.Abs(GameData.Instance.GetStageSpeedMult());
+
+        return StageManager.Instance != null ? StageManager.Instance.SpecialPhaseSpeedMultiplier : 1f;
+    }
+
+    private void CacheParticleEmissionRates()
+    {
+        if (speedScaledParticles == null)
+            return;
+
+        foreach (ParticleSystem system in speedScaledParticles)
+        {
+            if (system == null)
+                continue;
+
+            CacheParticleEmissionRate(system);
+            Transform parent = system.transform.parent;
+            if (parent == null || !parent.IsChildOf(transform))
+                continue;
+
+            foreach (Transform child in parent)
+            {
+                if (child.TryGetComponent<ParticleSystem>(out var sibling))
+                    CacheParticleEmissionRate(sibling);
+            }
+        }
+    }
+
+    private void CacheParticleEmissionRate(ParticleSystem system)
+    {
+        foreach (var rate in particleEmissionRates)
+        {
+            if (rate.system == system)
+                return;
+        }
+
+        var emission = system.emission;
+        particleEmissionRates.Add((system, emission.rateOverTimeMultiplier, emission.rateOverDistanceMultiplier));
+    }
+
+    private void UpdateParticleEmission(float multiplier)
+    {
+        foreach (var rate in particleEmissionRates)
+        {
+            if (rate.system == null)
+                continue;
+
+            var emission = rate.system.emission;
+            emission.rateOverTimeMultiplier = rate.rateOverTime * multiplier;
+            emission.rateOverDistanceMultiplier = rate.rateOverDistance * multiplier;
+        }
+    }
+
     private IEnumerator CoRageReturn()
     {
         yield return MoveRageBodyX(0f, rageReturnDuration);
@@ -309,13 +378,14 @@ public class Train : MonoBehaviour, IReinitializeOnEnable
 
         while (elapsed < safeDuration)
         {
-            if (RageTransformFreezeController.ShouldSkipGameplayFrame())
+            float movementDelta = Time.deltaTime * GetBodyMovementSpeedMultiplier();
+            if (movementDelta <= 0f || RageTransformFreezeController.ShouldSkipGameplayFrame())
             {
                 yield return null;
                 continue;
             }
 
-            elapsed = Mathf.Min(elapsed + Time.deltaTime, safeDuration);
+            elapsed = Mathf.Min(elapsed + movementDelta, safeDuration);
             rageBodyOffsetX = Mathf.Lerp(startOffset, targetOffset, elapsed / safeDuration);
             ApplyTrainBodyPosition();
             yield return null;

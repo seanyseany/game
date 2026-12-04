@@ -8,16 +8,28 @@ public class BackgroundScroller : MonoBehaviour
 
     private MeshRenderer mr;
 
-    void Awake() => mr = GetComponent<MeshRenderer>();
+    void Awake()
+    {
+        mr = GetComponent<MeshRenderer>();
+        if (mr == null)
+            enabled = false;
+    }
 
     void Update()
     {
+        if (mr == null)
+        {
+            enabled = false;
+            return;
+        }
+
         float mult = GameData.Instance ? GameData.Instance.GetStageSpeedMult() : 1f;
 
         // ✅ 분노 모드 포함해서 스크롤 속도 변경
-        Vector2 ofs = mr.material.mainTextureOffset;
+        Material material = mr.material;
+        Vector2 ofs = material.mainTextureOffset;
         ofs.x += baseScrollSpeed * mult * Time.deltaTime;
         ofs.x = Mathf.Repeat(ofs.x, 1f);
-        mr.material.mainTextureOffset = ofs;
+        material.mainTextureOffset = ofs;
     }
 }

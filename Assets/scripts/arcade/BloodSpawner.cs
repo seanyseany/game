@@ -25,7 +25,7 @@ public class BloodSpawner : MonoBehaviour
             float delay = Random.Range(minSpawnInterval, maxSpawnInterval);
             yield return new WaitForSeconds(delay);
 
-            if (GameData.Instance != null && GameData.Instance.gameOver)
+            if (GameData.Instance != null && (GameData.Instance.gameOver || GameData.Instance.IsStageStoppedForAdContinue))
                 continue;
 
             SpawnOne();

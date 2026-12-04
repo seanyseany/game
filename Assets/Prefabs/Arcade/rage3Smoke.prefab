@@ -84,7 +84,7 @@ SpriteRenderer:
   m_SortingLayerID: 0
   m_SortingLayer: 0
   m_SortingOrder: 0
-  m_Sprite: {fileID: -8864336470922069468, guid: ad503ac6c55d941c19f8148229ccd70f, type: 3}
+  m_Sprite: {fileID: 9097881680946453501, guid: 5c51de495fb2c4c22be00edf4313a327, type: 3}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_FlipX: 0
   m_FlipY: 0
@@ -160,8 +160,8 @@ Rigidbody2D:
   m_SleepingMode: 1
   m_CollisionDetection: 1
   m_Constraints: 0
---- !u!61 &2190097918220162374
-BoxCollider2D:
+--- !u!68 &2190097918220162374
+EdgeCollider2D:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
@@ -195,17 +195,31 @@ BoxCollider2D:
   m_CompositeOperation: 0
   m_CompositeOrder: 0
   m_Offset: {x: 5.6446037, y: -0.40856898}
-  m_SpriteTilingProperty:
-    border: {x: 0, y: 0, z: 0, w: 0}
-    pivot: {x: 0.19, y: 0.46}
-    oldSize: {x: 18.4, y: 10}
-    newSize: {x: 18.4, y: 10}
-    adaptiveTilingThreshold: 0.5
-    drawMode: 0
-    adaptiveTiling: 0
-  m_AutoTiling: 0
-  m_Size: {x: 19.481815, y: 3.9819863}
-  m_EdgeRadius: 0
+  m_EdgeRadius: 1.9909931
+  m_Points:
+  - {x: -9.31529, y: -1.294912}
+  - {x: -6.3983407, y: -1.9045113}
+  - {x: -4.725746, y: -3.0177302}
+  - {x: -1.8904383, y: -3.2046695}
+  - {x: -0.58978415, y: -0.60898244}
+  - {x: 0.37528372, y: -1.6126508}
+  - {x: 2.4974937, y: -1.9870194}
+  - {x: 4.6909094, y: -0.6790657}
+  - {x: 6.2884655, y: -0.73603964}
+  - {x: 7.4556293, y: 0.9994718}
+  - {x: 6.64505, y: 2.796132}
+  - {x: 4.9373274, y: 2.7624836}
+  - {x: 3.6072598, y: 2.3284485}
+  - {x: 1.4955697, y: 4.6645365}
+  - {x: -1.5427775, y: 4.104172}
+  - {x: -4.928121, y: 2.778768}
+  - {x: -6.9426165, y: 2.8894305}
+  - {x: -9.013825, y: 1.7079828}
+  - {x: -9.004898, y: -1.3933315}
+  m_AdjacentStartPoint: {x: 0, y: 0}
+  m_AdjacentEndPoint: {x: 0, y: 0}
+  m_UseAdjacentStartPoint: 0
+  m_UseAdjacentEndPoint: 0
 --- !u!114 &8282822469278273131
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -223,3 +237,5 @@ MonoBehaviour:
   colliderEnabledOnSpawn: 1
   usePool: 1
   poolTag: 
+  firstAttackAnimation: {fileID: 0}
+  secondAttackAnimation: {fileID: 0}

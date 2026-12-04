@@ -77,7 +77,7 @@ public class GateHealth : MonoBehaviour
 
     private void TakeHit()
     {
-        if (state == GateState.Broken) return;
+        if (state == GateState.Broken || GameData.Instance?.IsStageStoppedForAdContinue == true) return;
 
         hitCount++;
         CameraShakeManager.Shake(CameraShakeManager.ShakeEvent.GateHit);
@@ -342,7 +342,7 @@ public class GateHealth : MonoBehaviour
     // (선택) 보스 타임아웃 자폭에서 문을 즉시 부수는 호출용
     public void ForceBreakByBoss()
     {
-        if (state == GateState.Broken) return;
+        if (state == GateState.Broken || GameData.Instance?.IsStageStoppedForAdContinue == true) return;
         hitCount = maxHits;
         state = GateState.Broken;
         if (sr != null)

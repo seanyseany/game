@@ -1,3 +1,4 @@
+using System.Collections;
 using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
@@ -15,6 +16,10 @@ public class GameOverUI : MonoBehaviour
     public TMP_Text gameOverText;  
     public Button retryButton;
     public Button quitButton;
+    [SerializeField] private Button adButton;
+    private Coroutine continueAdRoutine;
+
+    internal bool SupportsAdContinue => isActiveAndEnabled && panel != null && adButton != null;
 
     [Header("Score Texts")]
     public TMP_Text cleanScoreText;   // ENERGY
@@ -29,10 +34,11 @@ public class GameOverUI : MonoBehaviour
 
     void Awake()
     {
-        ResolveGameOverScoreText();
         SetGameOverVisible(false);
         retryButton.onClick.AddListener(OnRetry);
         quitButton.onClick.AddListener(OnQuit);
+        if (adButton != null)
+            adButton.onClick.AddListener(OnAd);
     }
 
     private void Start()
@@ -53,52 +59,10 @@ public class GameOverUI : MonoBehaviour
             gameOverBestScoreText.text = $"{bestScore}";
     }
 
-    private void ResolveGameOverScoreText()
-    {
-        if (runScoreText != null || panel == null)
-            return;
-
-        Transform scoreTransform = panel.transform.Find("Score");
-        if (scoreTransform == null)
-            return;
-
-        ArcadeScoreDisplay spriteScore = scoreTransform.GetComponent<ArcadeScoreDisplay>();
-        if (spriteScore != null)
-        {
-            spriteScore.enabled = false;
-            for (int i = 0; i < scoreTransform.childCount; i++)
-            {
-                Transform child = scoreTransform.GetChild(i);
-                if (child.name.StartsWith("Digit "))
-                    child.gameObject.SetActive(false);
-            }
-        }
-
-        runScoreText = scoreTransform.GetComponent<TMP_Text>();
-        if (runScoreText != null)
-            return;
-
-        TextMeshProUGUI text = scoreTransform.gameObject.AddComponent<TextMeshProUGUI>();
-        text.raycastTarget = false;
-
-        if (cleanScoreText != null)
-        {
-            text.font = cleanScoreText.font;
-            text.fontSharedMaterial = cleanScoreText.fontSharedMaterial;
-            text.fontSize = cleanScoreText.fontSize;
-            text.fontStyle = cleanScoreText.fontStyle;
-            text.color = cleanScoreText.color;
-            text.alignment = cleanScoreText.alignment;
-            text.enableAutoSizing = cleanScoreText.enableAutoSizing;
-            text.fontSizeMin = cleanScoreText.fontSizeMin;
-            text.fontSizeMax = cleanScoreText.fontSizeMax;
-        }
-
-        runScoreText = text;
-    }
-
     private void SetGameOverVisible(bool visible)
     {
+        if (!visible)
+            CancelContinueAd();
         if (panel != null)
             panel.SetActive(visible);
         if (gameplayHud != null)
@@ -109,6 +73,7 @@ public class GameOverUI : MonoBehaviour
     {
         GameData data = GameData.Instance;
         SetGameOverVisible(true);
+        RefreshAdButton(data);
         RefreshBestScore(data.GetBestScore());
 
         if (gameOverText != null)
@@ -123,8 +88,49 @@ public class GameOverUI : MonoBehaviour
             o2ScoreText.text = o2.ToString();
         if (runScoreText != null)
             runScoreText.text = $"SCORE: {data.GetRunScore()}";
-
     }
+
+    private void RefreshAdButton(GameData data)
+    {
+        if (adButton == null)
+            return;
+
+        bool canContinue = data != null && data.CanContinueWithAd;
+        adButton.gameObject.SetActive(canContinue);
+        adButton.interactable = canContinue && continueAdRoutine == null;
+    }
+
+    private void OnAd()
+    {
+        GameData data = GameData.Instance;
+        if (continueAdRoutine != null || data == null || !data.CanContinueWithAd)
+            return;
+
+        adButton.interactable = false;
+        continueAdRoutine = StartCoroutine(CoShowContinueAd(data));
+    }
+
+    private IEnumerator CoShowContinueAd(GameData data)
+    {
+        // Replace this mock completion with the rewarded-ad completion callback.
+        yield return new WaitForSecondsRealtime(0.35f);
+
+        continueAdRoutine = null;
+        if (data != null && data.TryContinueWithAd())
+            SetGameOverVisible(false);
+        RefreshAdButton(data);
+    }
+
+    private void CancelContinueAd()
+    {
+        if (continueAdRoutine == null)
+            return;
+
+        StopCoroutine(continueAdRoutine);
+        continueAdRoutine = null;
+    }
+
+    private void OnDisable() => CancelContinueAd();
 
     void OnRetry()
     {

@@ -50,7 +50,9 @@ public class ObstacleMover : MonoBehaviour, IReinitializeOnEnable
     private bool destroySequenceRequested;
     private readonly RaycastHit2D[] castHits = new RaycastHit2D[8];
 
-    void Awake()
+    protected float VerticalVelocity => moveDir.y;
+
+    protected virtual void Awake()
     {
         rb = GetComponent<Rigidbody2D>();
         cachedCollider = GetComponent<Collider2D>();
@@ -66,12 +68,12 @@ public class ObstacleMover : MonoBehaviour, IReinitializeOnEnable
         ResetMoveDirection();
     }
 
-    private void OnEnable()
+    protected virtual void OnEnable()
     {
         Reinit();
     }
 
-    public void Reinit()
+    public virtual void Reinit()
     {
         spawnTime = Time.time;
         deathSequenceActive = false;
@@ -101,7 +103,7 @@ public class ObstacleMover : MonoBehaviour, IReinitializeOnEnable
         moveDir = new Vector2(horizontalSpeed, verticalSpeed);
     }
 
-    void Update()
+    protected virtual void Update()
     {
         if (deathSequenceActive)
             return;
@@ -113,7 +115,7 @@ public class ObstacleMover : MonoBehaviour, IReinitializeOnEnable
             TriggerDestroyOrDespawn();
     }
 
-    private bool ShouldReturnToPool()
+    protected virtual bool ShouldReturnToPool()
     {
         if (ObjectPool.Instance == null)
             return false;
@@ -127,7 +129,18 @@ public class ObstacleMover : MonoBehaviour, IReinitializeOnEnable
         return pooledLifetime > 0f && Time.time - spawnTime >= pooledLifetime;
     }
 
-    private void OnTriggerEnter2D(Collider2D other)
+    protected void OnTriggerEnter2D(Collider2D other)
+    {
+        HandleContact(other);
+    }
+
+    protected void OnCollisionEnter2D(Collision2D collision)
+    {
+        if (collision != null)
+            HandleContact(collision.collider);
+    }
+
+    protected virtual void HandleContact(Collider2D other)
     {
         if (TryHandleGateCollision(other))
             return;
@@ -139,23 +152,6 @@ public class ObstacleMover : MonoBehaviour, IReinitializeOnEnable
         }
 
         HandleBounceCollision(other);
-    }
-
-    private void OnCollisionEnter2D(Collision2D collision)
-    {
-        if (collision == null)
-            return;
-
-        if (TryHandleGateCollision(collision.collider))
-            return;
-
-        if (!ShouldBounceFrom(collision.collider))
-        {
-            IgnoreCollisionWith(collision.collider);
-            return;
-        }
-
-        HandleBounceCollision(collision.collider);
     }
 
     private IEnumerator TemporarilyIgnorePlayer(Collider2D playerCol)
@@ -173,7 +169,9 @@ public class ObstacleMover : MonoBehaviour, IReinitializeOnEnable
         ignoringPlayer = false;
     }
 
-    public bool ReactToMachineGunBullet()
+    public virtual bool ReactToMachineGunBullet() => PlayStretchReaction();
+
+    protected bool PlayStretchReaction()
     {
         if (deathSequenceActive)
             return false;
@@ -326,18 +324,23 @@ public class ObstacleMover : MonoBehaviour, IReinitializeOnEnable
         if (!ShouldBounceFrom(other))
             return;
 
-        float otherY = other.bounds.center.y;
-        float myY = transform.position.y;
-
-        float newYDir = (myY > otherY) ? 1f : -1f;
-        moveDir.y = newYDir * Mathf.Max(0.01f, Mathf.Abs(moveDir.y)) * bounceFactor;
-        moveDir.x = horizontalSpeed;
+        BounceAwayFrom(other);
 
         if (other.CompareTag("player") && !ignoringPlayer)
             StartCoroutine(TemporarilyIgnorePlayer(other));
     }
 
-    private bool ShouldBounceFrom(Collider2D other)
+    protected virtual void BounceAwayFrom(Collider2D other)
+    {
+        float newYDir = transform.position.y > other.bounds.center.y ? 1f : -1f;
+        // A boost applies to the approach speed up to the configured speed. Damping
+        // still accumulates, but subsequent hits cannot compound the boost.
+        float approachSpeed = Mathf.Min(Mathf.Abs(moveDir.y), Mathf.Abs(verticalSpeed));
+        moveDir.y = newYDir * Mathf.Max(0.01f, approachSpeed) * bounceFactor;
+        moveDir.x = horizontalSpeed;
+    }
+
+    protected virtual bool ShouldBounceFrom(Collider2D other)
     {
         if (other == null)
             return false;

@@ -12,6 +12,7 @@ GameObject:
   - component: {fileID: 5766625011934005456}
   - component: {fileID: 7580263786196072345}
   - component: {fileID: 1026866349598720913}
+  - component: {fileID: 5871899532553486066}
   m_Layer: 0
   m_Name: rage1Smoke
   m_TagString: Smoke
@@ -130,3 +131,55 @@ MonoBehaviour:
   lifetime: 0.6
   usePool: 1
   poolTag: p1ragesmoke
+--- !u!68 &5871899532553486066
+EdgeCollider2D:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 737927710300829522}
+  m_Enabled: 1
+  serializedVersion: 3
+  m_Density: 1
+  m_Material: {fileID: 0}
+  m_IncludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_ExcludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_LayerOverridePriority: 0
+  m_ForceSendLayers:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  m_ForceReceiveLayers:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  m_ContactCaptureLayers:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  m_CallbackLayers:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  m_IsTrigger: 0
+  m_UsedByEffector: 0
+  m_CompositeOperation: 0
+  m_CompositeOrder: 0
+  m_Offset: {x: 0, y: 0}
+  m_EdgeRadius: 0
+  m_Points:
+  - {x: 9.464757, y: -0.35074803}
+  - {x: 9.1325655, y: 3.066433}
+  - {x: 8.471115, y: 4.1562138}
+  - {x: 8.166463, y: 2.3745522}
+  - {x: 7.155316, y: 0.79708254}
+  - {x: 5.640564, y: 0.42619962}
+  - {x: 5.148971, y: 1.8724684}
+  - {x: 3.5131497, y: 0.43044472}
+  - {x: 2.105106, y: 1.29354}
+  - {x: 1.2057347, y: -0.121889174}
+  - {x: 9.551324, y: -0.19544488}
+  m_AdjacentStartPoint: {x: 0, y: 0}
+  m_AdjacentEndPoint: {x: 0, y: 0}
+  m_UseAdjacentStartPoint: 0
+  m_UseAdjacentEndPoint: 0
