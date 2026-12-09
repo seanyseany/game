@@ -13,6 +13,12 @@ public class Mover : MonoBehaviour
     private Rigidbody2D scrollBody;
     private Rigidbody2D[] nestedBodies;
     private bool resetScrollPoseOnEnable = true;
+    private float? normalPhaseScrollSpeed;
+
+    internal float ScrollSpeed => baseSpeed * GetSpeedMultiplier();
+    internal float NormalScrollSpeed => applyStageSpeedMultiplier
+        ? defaultBaseSpeed * (GameData.Instance != null ? GameData.Instance.defaultStageSpeedMult : 1f)
+        : normalPhaseScrollSpeed ?? defaultBaseSpeed;
 
     void Awake()
     {
@@ -34,16 +40,14 @@ public class Mover : MonoBehaviour
     {
         if (inheritParentPhaseScroll) return;
         if (scrollBody != null) return;
-        float mult = GetSpeedMultiplier();
-        transform.position += Vector3.left * baseSpeed * mult * Time.deltaTime;
+        transform.position += Vector3.left * ScrollSpeed * Time.deltaTime;
     }
 
     void FixedUpdate()
     {
         if (inheritParentPhaseScroll) return;
         if (scrollBody == null) return;
-        float mult = GetSpeedMultiplier();
-        Vector2 delta = Vector2.left * baseSpeed * mult * Time.fixedDeltaTime;
+        Vector2 delta = Vector2.left * ScrollSpeed * Time.fixedDeltaTime;
         if (delta.sqrMagnitude <= 0f)
         {
             scrollBody.linearVelocity = Vector2.zero;
@@ -81,6 +85,13 @@ public class Mover : MonoBehaviour
     public void ApplyPhaseMultiplier(float phaseMult)
     {
         baseSpeed = defaultBaseSpeed * phaseMult;
+    }
+
+    internal void SetPhaseScrollSpeed(float currentSpeed, float normalSpeed)
+    {
+        applyStageSpeedMultiplier = false;
+        baseSpeed = currentSpeed;
+        normalPhaseScrollSpeed = normalSpeed;
     }
 
     private float GetSpeedMultiplier()

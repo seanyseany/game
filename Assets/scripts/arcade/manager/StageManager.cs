@@ -30,6 +30,7 @@ public partial class StageManager : MonoBehaviour
     private const string MiniBossStageTag = "miniBoss";
     private const int BossStage3 = 3;
     private const float PostMachineGunObstacleProtectionDuration = 0.5f;
+    private const float BossMonsterPhaseDespawnX = -35f;
 
     [Header("Test Phase Prefabs")]
     public GameObject[] testPhasePrefabs;
@@ -85,6 +86,7 @@ public partial class StageManager : MonoBehaviour
         public PhaseCache cache;
         public float spawnTime;
         public bool isSpeedPhaseSpawn;
+        public bool isBossMonsterPhase;
         public float freezeUntil;
         public bool passedEndTrigger;
     }
@@ -436,10 +438,10 @@ public partial class StageManager : MonoBehaviour
                 if (!p.obj) { activePhases.RemoveAt(i); continue; }
 
                 float despawnCheckX = p.obj.transform.position.x;
-                if (p.cache != null && p.cache.phaseEndTrigger != null)
+                if (!p.isBossMonsterPhase && p.cache != null && p.cache.phaseEndTrigger != null)
                     despawnCheckX = p.cache.phaseEndTrigger.transform.position.x;
 
-                if (despawnCheckX < despawnX)
+                if (despawnCheckX < (p.isBossMonsterPhase ? BossMonsterPhaseDespawnX : despawnX))
                 {
                     ReturnToPool(FindMatchingPrefab(p.obj), p.obj);
                     activePhases.RemoveAt(i);
@@ -478,7 +480,9 @@ public partial class StageManager : MonoBehaviour
     void FixedUpdate()
     {
         float stageFactor = GetStageSpeedFactor();
-        float globalMult = (GameData.Instance != null) ? GameData.Instance.GetStageSpeedMult() : SpecialPhaseSpeedMultiplier;
+        GameData data = GameData.Instance;
+        float globalMult = data != null ? data.GetStageSpeedMult() : SpecialPhaseSpeedMultiplier;
+        float normalGlobalMult = data != null ? data.defaultStageSpeedMult : 1f;
 
         for (int i = activePhases.Count - 1; i >= 0; i--)
         {
@@ -487,13 +491,13 @@ public partial class StageManager : MonoBehaviour
 
             bool frozen = Time.time < p.freezeUntil;
 
-            float finalSpeed = (frozen || gameplayPauseByTransform) ? 0f : phaseBaseSpeed * stageFactor * globalMult;
+            float baseSpeed = p.isBossMonsterPhase && p.cache != null && p.cache.mover != null
+                ? p.cache.mover.defaultBaseSpeed
+                : phaseBaseSpeed * stageFactor;
+            float finalSpeed = (frozen || gameplayPauseByTransform) ? 0f : baseSpeed * globalMult;
 
             if (p.cache != null && p.cache.mover != null)
-            {
-                p.cache.mover.applyStageSpeedMultiplier = false;
-                p.cache.mover.baseSpeed = finalSpeed;
-            }
+                p.cache.mover.SetPhaseScrollSpeed(finalSpeed, baseSpeed * normalGlobalMult);
             else
                 p.obj.transform.position += Vector3.left * finalSpeed * Time.fixedDeltaTime;
         }
@@ -529,16 +533,19 @@ public partial class StageManager : MonoBehaviour
             return;
         if (GameData.Instance != null && (GameData.Instance.gameOver || GameData.Instance.IsResetting))
             return;
-        if (gameplayPauseByTransform)
-            return;
-
         PhaseInfo sourcePhase = FindPhaseInfoByTrigger(sourceTrigger);
         if (sourceTrigger != null && sourcePhase == null)
             return;
-        if (sourcePhase != null && sourcePhase.passedEndTrigger)
+        if (gameplayPauseByTransform && (sourcePhase == null || !sourcePhase.isBossMonsterPhase))
             return;
         if (sourcePhase != null)
+        {
+            if (sourcePhase.passedEndTrigger)
+                return;
             sourcePhase.passedEndTrigger = true;
+            if (sourcePhase.isBossMonsterPhase)
+                return;
+        }
 
         if (IsSpeedPhaseSequenceActive)
         {
@@ -1725,6 +1732,24 @@ public partial class StageManager : MonoBehaviour
         SpawnSelectedPhase(prefab, stage, countTowardPhaseProgress, runPhaseRolls);
     }
 
+    internal System.Func<bool> SpawnBossMonsterPhase(GameObject prefab)
+    {
+        InitPools();
+        GameObject phase = GetFromPool(prefab, new Vector3(44f, 0f, 0f));
+        if (phase == null)
+            return null;
+
+        var info = new PhaseInfo
+        {
+            obj = phase,
+            cache = phaseCaches[phase],
+            spawnTime = Time.time,
+            isBossMonsterPhase = true
+        };
+        activePhases.Add(info);
+        return () => info.passedEndTrigger;
+    }
+
     private PhaseInfo SpawnSelectedPhase(GameObject prefab, int stage,
         bool countTowardPhaseProgress, bool runPhaseRolls, bool isSpeedPhaseSpawn = false)
     {
@@ -1734,10 +1759,7 @@ public partial class StageManager : MonoBehaviour
 
         var cache = phaseCaches[go];
         if (cache != null && cache.mover != null)
-        {
-            cache.mover.applyStageSpeedMultiplier = false;
-            cache.mover.baseSpeed = phaseBaseSpeed;
-        }
+            cache.mover.SetPhaseScrollSpeed(phaseBaseSpeed, phaseBaseSpeed);
 
         var info = new PhaseInfo
         {

@@ -103,7 +103,7 @@ public class ShopPlaceholderUI : ShopSectionUI
 
     private GameObject BuildRoot(RectTransform parent)
     {
-        Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        Font font = GameTextFont.ForLegacyText;
 
         GameObject root = new GameObject($"{sectionTitle}SectionRoot", typeof(RectTransform));
         RectTransform rootRect = root.GetComponent<RectTransform>();
@@ -413,7 +413,7 @@ public class ShopPlaceholderUI : ShopSectionUI
         }
 
         buttons.Clear();
-        Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        Font font = GameTextFont.ForLegacyText;
         int count = GetEntryCount();
         for (int i = 0; i < count; i++)
         {
@@ -446,52 +446,82 @@ public class ShopPlaceholderUI : ShopSectionUI
 
     private void RefreshOilButtons()
     {
-        VillageManagement villageManagement = VillageManagement.Instance;
-        for (int i = 0; i < buttons.Count && i < oilEntries.Count; i++)
-        {
-            OilCatalogEntry entry = oilEntries[i];
-            int purchasedLevel = GetOilTypeLevel(entry);
-            int nextLevel = purchasedLevel + 1;
-            Oxygen nextPrefab = GetOilPrefabForLevel(entry, nextLevel);
-            bool completed = purchasedLevel >= GetMaxOilLevel(entry);
-            bool canAfford = nextPrefab != null && villageManagement != null && villageManagement.CurrentOxygen >= nextPrefab.CurrentOxygenPrice;
-            bool canPlace = CanUseOilEntry(entry, purchasedLevel);
-            bool unlocked = villageManagement != null && villageManagement.IsVillageLevelUnlocked(entry.requiredVillageLevel);
-            buttons[i].interactable = unlocked && !completed && nextPrefab != null && canAfford && canPlace;
-
-            Text text = buttons[i].GetComponentInChildren<Text>();
-            if (text != null)
-                text.text = BuildOilLabel(entry, purchasedLevel, nextPrefab, canPlace);
-            if (text != null && !unlocked)
-                text.text = $"{entry.displayName}\n마을 {entry.requiredVillageLevel}레벨에 해금";
-        }
-
+        RefreshCatalogButtons();
         SetStatus(oilEntries.Count == 0 ? "등록된 오일 프리팹이 없습니다." : "오일은 1렙 구매 후 2렙 구매로 완료됩니다.");
     }
 
     private void RefreshTurretButtons()
     {
-        VillageManagement villageManagement = VillageManagement.Instance;
-        for (int i = 0; i < buttons.Count && i < turretEntries.Count; i++)
-        {
-            TurretCatalogEntry entry = turretEntries[i];
-            int purchasedLevel = GetTurretSlotLevel(i);
-            int nextLevel = purchasedLevel + 1;
-            BaseTurret nextPrefab = GetTurretPrefabForLevel(entry, nextLevel);
-            bool completed = purchasedLevel >= 3;
-            bool canAfford = nextPrefab != null && villageManagement != null && villageManagement.CurrentOxygen >= nextPrefab.CurrentOxygenPrice;
-            bool canPlace = CanUseTurretSlot(i, purchasedLevel);
-            bool unlocked = villageManagement != null && villageManagement.IsVillageLevelUnlocked(i + 1);
-            buttons[i].interactable = unlocked && !completed && nextPrefab != null && canAfford && canPlace;
-
-            Text text = buttons[i].GetComponentInChildren<Text>();
-            if (text != null)
-                text.text = BuildTurretLabel(entry, purchasedLevel, nextPrefab, canPlace);
-            if (text != null && !unlocked)
-                text.text = $"{entry.displayName}\n마을 {i + 1}레벨에 해금";
-        }
-
+        RefreshCatalogButtons();
         SetStatus(turretEntries.Count == 0 ? "등록된 터렛 프리팹이 없습니다." : "터렛은 등록된 터렛 슬롯에 1렙 설치 후 2렙, 3렙으로 업그레이드됩니다.");
+    }
+
+    private void RefreshCatalogButtons()
+    {
+        for (int i = 0; i < buttons.Count && i < ShopItemCount; i++)
+        {
+            ShopItem item = GetShopItem(i);
+            buttons[i].interactable = item.CanBuy;
+            Text label = buttons[i].GetComponentInChildren<Text>();
+            if (label != null)
+                label.text = item.Status;
+        }
+    }
+
+    internal override void RefreshShopCatalog() => RefreshCatalogs();
+    internal override int ShopItemCount => GetEntryCount();
+    internal override void BuyShopItem(int index) => HandlePurchase(index);
+
+    internal override ShopItem GetShopItem(int index)
+    {
+        if (IsOilSection())
+            return GetOilShopItem(index);
+        if (IsTurretSection())
+            return GetTurretShopItem(index);
+        return GetPlayerShopItem(index + 1);
+    }
+
+    private ShopItem GetOilShopItem(int index)
+    {
+        OilCatalogEntry entry = oilEntries[index];
+        VillageManagement village = VillageManagement.Instance;
+        int purchasedLevel = GetOilTypeLevel(entry);
+        Oxygen next = GetOilPrefabForLevel(entry, purchasedLevel + 1);
+        bool canPlace = CanUseOilEntry(entry, purchasedLevel);
+        bool unlocked = village != null && village.IsVillageLevelUnlocked(entry.requiredVillageLevel);
+        string status = !unlocked ? $"{entry.displayName}\n마을 {entry.requiredVillageLevel}레벨에 해금"
+            : BuildOilLabel(entry, purchasedLevel, next, canPlace);
+        string prices = JoinPrices(entry.level1Prefab != null ? ShopItem.LevelPrice(1, entry.level1Prefab.CurrentOxygenPrice) : null,
+            entry.level2Prefab != null ? ShopItem.LevelPrice(2, entry.level2Prefab.CurrentOxygenPrice) : null);
+        Oxygen preview = GetOilPrefabForLevel(entry, Mathf.Max(1, purchasedLevel)) ?? entry.level2Prefab;
+        return new ShopItem(entry.displayName, status, prices, preview?.GetComponentInChildren<SpriteRenderer>(true)?.sprite,
+            unlocked && canPlace && purchasedLevel < GetMaxOilLevel(entry) && next != null && village.CurrentOxygen >= next.CurrentOxygenPrice);
+    }
+
+    private ShopItem GetTurretShopItem(int index)
+    {
+        TurretCatalogEntry entry = turretEntries[index];
+        VillageManagement village = VillageManagement.Instance;
+        int purchasedLevel = GetTurretSlotLevel(index);
+        BaseTurret next = GetTurretPrefabForLevel(entry, purchasedLevel + 1);
+        bool canPlace = CanUseTurretSlot(index, purchasedLevel);
+        bool unlocked = village != null && village.IsVillageLevelUnlocked(index + 1);
+        string status = !unlocked ? $"{entry.displayName}\n마을 {index + 1}레벨에 해금"
+            : BuildTurretLabel(entry, purchasedLevel, next, canPlace);
+        string prices = JoinPrices(entry.level1Prefab != null ? ShopItem.LevelPrice(1, entry.level1Prefab.CurrentOxygenPrice) : null,
+            entry.level2Prefab != null ? ShopItem.LevelPrice(2, entry.level2Prefab.CurrentOxygenPrice) : null,
+            entry.level3Prefab != null ? ShopItem.LevelPrice(3, entry.level3Prefab.CurrentOxygenPrice) : null);
+        BaseTurret preview = GetTurretPrefabForLevel(entry, Mathf.Max(1, purchasedLevel));
+        return new ShopItem(entry.displayName, status, prices, preview != null ? preview.CurrentSprite : null,
+            unlocked && canPlace && purchasedLevel < 3 && next != null && village.CurrentOxygen >= next.CurrentOxygenPrice);
+    }
+
+    private static string JoinPrices(string first, string second, string third = null)
+    {
+        string result = first;
+        if (second != null) result = result == null ? second : result + "   " + second;
+        if (third != null) result = result == null ? third : result + "   " + third;
+        return result;
     }
 
     private void HandlePurchase(int index)
@@ -656,24 +686,25 @@ public class ShopPlaceholderUI : ShopSectionUI
 
     private void RefreshPlayerButtons()
     {
-        VillageManagement manager = VillageManagement.Instance;
-        for (int i = 0; i < buttons.Count; i++)
-        {
-            int playerType = i + 1;
-            VillageManagement.ArcadePlayerEntry entry = null;
-            if (manager != null) manager.TryGetArcadePlayer(playerType, out entry);
-            bool unlocked = manager != null && manager.IsVillageLevelUnlocked(playerType);
-            bool owned = manager != null && manager.HasPurchasedPlayer(playerType);
-            int price = entry != null ? Mathf.Max(0, entry.purchaseOxygenCost) : 0;
-            buttons[i].interactable = unlocked && !owned && entry != null && entry.available && manager.CurrentOxygen >= price;
-            Text label = buttons[i].GetComponentInChildren<Text>();
-            if (label != null)
-                label.text = owned ? $"Player {playerType}\n구매 완료"
-                    : !unlocked ? $"Player {playerType}\n마을 {playerType}레벨에 해금"
-                    : entry == null || !entry.available ? $"Player {playerType}\n등록 필요"
-                    : $"Player {playerType}\n구매 O2 {price}";
-        }
+        RefreshCatalogButtons();
         SetStatus("플레이어는 해당 마을 레벨에 해금되며, 구매 후 Play에서 선택할 수 있습니다.");
+    }
+
+    private static ShopItem GetPlayerShopItem(int playerType)
+    {
+        VillageManagement village = VillageManagement.Instance;
+        VillageManagement.ArcadePlayerEntry entry = null;
+        if (village != null) village.TryGetArcadePlayer(playerType, out entry);
+        bool unlocked = village != null && village.IsVillageLevelUnlocked(playerType);
+        bool owned = village != null && village.HasPurchasedPlayer(playerType);
+        int price = entry != null ? Mathf.Max(0, entry.purchaseOxygenCost) : 0;
+        string title = $"Player {playerType}";
+        string status = owned ? $"{title}\n구매 완료"
+            : !unlocked ? $"{title}\n마을 {playerType}레벨에 해금"
+            : entry == null || !entry.available ? $"{title}\n등록 필요"
+            : $"{title}\n구매 O2 {price}";
+        return new ShopItem(title, status, entry != null ? $"O2 {price}" : null, null,
+            unlocked && !owned && entry != null && entry.available && village.CurrentOxygen >= price);
     }
 
     private bool TryInstallOilLevel1(OilCatalogEntry entry, Oxygen prefab)

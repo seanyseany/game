@@ -179,7 +179,7 @@ public class BuildingListUI : ShopSectionUI
 
     private GameObject BuildRoot(RectTransform parent)
     {
-        Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        Font font = GameTextFont.ForLegacyText;
 
         GameObject root = new GameObject("BuildingSectionRoot", typeof(RectTransform));
         RectTransform rootRect = root.GetComponent<RectTransform>();
@@ -283,7 +283,7 @@ public class BuildingListUI : ShopSectionUI
 
         buildingButtons.Clear();
 
-        Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        Font font = GameTextFont.ForLegacyText;
         for (int i = 0; i < entries.Count; i++)
         {
             int index = i;
@@ -303,36 +303,13 @@ public class BuildingListUI : ShopSectionUI
         if (buildingButtons.Count != entries.Count)
             RebuildButtons();
 
-        VillageManagement villageManagement = VillageManagement.Instance;
         for (int i = 0; i < buildingButtons.Count && i < entries.Count; i++)
         {
-            BuildingCatalogEntry entry = entries[i];
-            BuildingPurchaseState purchaseState = GetPurchaseState(entry);
-            int nextLevel = purchaseState == BuildingPurchaseState.Level1Placed ? 2 : 1;
-            int price = entry.entryType == CatalogEntryType.LiftToken
-                ? GetNextLiftPrice()
-                : entry.entryType == CatalogEntryType.SpecialBuilding
-                ? entry.level1Price
-                : (nextLevel == 2 ? entry.level2Price : entry.level1Price);
-            bool canPurchase = entry.entryType == CatalogEntryType.SpecialBuilding
-                ? purchaseState == BuildingPurchaseState.Level1Available
-                : entry.entryType == CatalogEntryType.LiftToken
-                    ? purchaseState == BuildingPurchaseState.LiftAvailable
-                    : purchaseState == BuildingPurchaseState.Level1Available || purchaseState == BuildingPurchaseState.Level1Placed;
-            bool canPlace = entry.entryType == CatalogEntryType.LiftToken
-                ? registeredLiftSpot != null && registeredLiftSpot.GetActiveLiftCount() < registeredLiftSpot.TotalLiftCount
-                : purchaseState != BuildingPurchaseState.Level1Available || Path.FindFirstEmpty() != null;
-            bool canAfford = villageManagement != null && villageManagement.CurrentOxygen >= price;
-
-            bool unlocked = villageManagement != null && villageManagement.IsVillageLevelUnlocked(entry.requiredVillageLevel);
-            buildingButtons[i].interactable = unlocked && canPurchase && canPlace && canAfford;
+            ShopItem item = GetShopItem(i);
+            buildingButtons[i].interactable = item.CanBuy;
             Text label = buildingButtons[i].GetComponentInChildren<Text>();
             if (label != null)
-                label.text = entry.entryType == CatalogEntryType.LiftToken
-                    ? BuildLiftButtonLabel(entry, purchaseState, price, canPlace, canAfford)
-                    : BuildStandardButtonLabel(entry, purchaseState, price, canPlace, canAfford);
-            if (label != null && !unlocked)
-                label.text = $"{entry.displayName}\n마을 {entry.requiredVillageLevel}레벨에 해금";
+                label.text = item.Status;
         }
 
         bool confirmationActive = confirmationRoot != null && confirmationRoot.activeSelf;
@@ -346,6 +323,39 @@ public class BuildingListUI : ShopSectionUI
             SetStatus("등록된 빌딩/특별빌딩 프리팹이 없습니다.");
         else
             SetStatus("일반 건물은 1렙 후 2렙 업그레이드, 특별빌딩은 1회 구매 설치, Lift는 구매할 때마다 빈 리프트 스팟 5개 중 한 곳에 랜덤 설치됩니다.");
+    }
+
+    internal override void RefreshShopCatalog() => RefreshCatalog();
+    internal override int ShopItemCount => entries.Count;
+    internal override void BuyShopItem(int index) => Purchase(index);
+
+    internal override ShopItem GetShopItem(int index)
+    {
+        BuildingCatalogEntry entry = entries[index];
+        VillageManagement village = VillageManagement.Instance;
+        BuildingPurchaseState state = GetPurchaseState(entry);
+        bool isLift = entry.entryType == CatalogEntryType.LiftToken;
+        bool isBuilding = entry.entryType == CatalogEntryType.Building;
+        int price = isLift ? GetNextLiftPrice()
+            : state == BuildingPurchaseState.Level1Placed ? entry.level2Price : entry.level1Price;
+        bool canPurchase = isLift ? state == BuildingPurchaseState.LiftAvailable
+            : state == BuildingPurchaseState.Level1Available || (isBuilding && state == BuildingPurchaseState.Level1Placed);
+        bool canPlace = isLift
+            ? registeredLiftSpot != null && registeredLiftSpot.GetActiveLiftCount() < registeredLiftSpot.TotalLiftCount
+            : state != BuildingPurchaseState.Level1Available || Path.FindFirstEmpty() != null;
+        bool canAfford = village != null && village.CurrentOxygen >= price;
+        bool unlocked = village != null && village.IsVillageLevelUnlocked(entry.requiredVillageLevel);
+        string status = !unlocked ? $"{entry.displayName}\n마을 {entry.requiredVillageLevel}레벨에 해금"
+            : isLift ? BuildLiftButtonLabel(entry, state, price, canPlace, canAfford)
+            : BuildStandardButtonLabel(entry, state, price, canPlace, canAfford);
+        string prices = isBuilding
+            ? $"{ShopItem.LevelPrice(1, entry.level1Price)}   {ShopItem.LevelPrice(2, entry.level2Price)}"
+            : $"O2 {price}";
+        Sprite sprite = isBuilding
+            ? (state == BuildingPurchaseState.Complete ? entry.prefab.Level2Sprite : entry.prefab.Level1Sprite)
+            : entry.specialPrefab != null ? entry.specialPrefab.GetComponentInChildren<SpriteRenderer>(true)?.sprite
+            : registeredLiftSpot != null ? registeredLiftSpot.GetComponentInChildren<SpriteRenderer>(true)?.sprite : null;
+        return new ShopItem(entry.displayName, status, prices, sprite, unlocked && canPurchase && canPlace && canAfford);
     }
 
     private void HandlePurchase(int index)
@@ -391,11 +401,11 @@ public class BuildingListUI : ShopSectionUI
         ShowConfirmation(index, entry.displayName, nextLevel, price);
     }
 
-    private void ConfirmPurchase()
+    private void ConfirmPurchase() => Purchase(pendingPurchaseIndex);
+
+    private void Purchase(int index)
     {
         EnsureLiftSpotReference();
-
-        int index = pendingPurchaseIndex;
 
         if (index < 0 || index >= entries.Count)
             return;

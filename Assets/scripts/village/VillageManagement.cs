@@ -7,6 +7,8 @@ using UnityEngine.SceneManagement;
 [DefaultExecutionOrder(-500)]
 public partial class VillageManagement : MonoBehaviour
 {
+    internal const int DefaultArcadeDifficultyIndex = 2;
+
     private enum SaveMode
     {
         Immediate,
@@ -95,6 +97,7 @@ public partial class VillageManagement : MonoBehaviour
         public int bankLevel = 1;
         public string selectedWhiteBloodCellId = string.Empty;
         public int selectedArcadeSceneIndex = 0;
+        public int selectedArcadeDifficultyIndex = DefaultArcadeDifficultyIndex;
         public int selectedArcadePlayerType = -1;
         public int currentOxygen = 0;
         public int oxygenCapacity = 100;
@@ -216,6 +219,7 @@ public partial class VillageManagement : MonoBehaviour
     public int BankLevel => saveData.bankLevel;
     public string SelectedWhiteBloodCellId => saveData.selectedWhiteBloodCellId;
     public int SelectedArcadeSceneIndex => saveData.selectedArcadeSceneIndex;
+    public int SelectedArcadeDifficultyIndex => saveData.selectedArcadeDifficultyIndex;
     public int SelectedArcadePlayerType => saveData.selectedArcadePlayerType;
 
     public IReadOnlyList<BuildingState> Buildings => saveData.buildings;
@@ -396,6 +400,7 @@ public partial class VillageManagement : MonoBehaviour
         saveData.selectedArcadePlayerType = -1;
         saveData.selectedWhiteBloodCellId = string.Empty;
         saveData.selectedArcadeSceneIndex = 0;
+        saveData.selectedArcadeDifficultyIndex = initial.selectedArcadeDifficultyIndex;
         saveData.currentOxygen = 0;
         saveData.currentEnergy = 0;
         saveData.emergencyDifficulty = initial.emergencyDifficulty;
@@ -618,6 +623,16 @@ public partial class VillageManagement : MonoBehaviour
             return;
 
         saveData.selectedArcadePlayerType = next;
+        SaveAndBroadcast(SaveMode.Immediate);
+    }
+
+    public void SetSelectedArcadeDifficultyIndex(int index)
+    {
+        int next = Mathf.Clamp(index, 0, 2);
+        if (saveData.selectedArcadeDifficultyIndex == next)
+            return;
+
+        saveData.selectedArcadeDifficultyIndex = next;
         SaveAndBroadcast(SaveMode.Immediate);
     }
 
@@ -1449,6 +1464,7 @@ public partial class VillageManagement : MonoBehaviour
         if (!saveData.purchasedPlayerTypes.Contains(1))
             saveData.purchasedPlayerTypes.Add(1);
         saveData.selectedArcadeSceneIndex = Mathf.Max(0, saveData.selectedArcadeSceneIndex);
+        saveData.selectedArcadeDifficultyIndex = Mathf.Clamp(saveData.selectedArcadeDifficultyIndex, 0, 2);
         saveData.selectedArcadePlayerType = saveData.selectedArcadePlayerType <= 0
             ? -1
             : Mathf.Clamp(saveData.selectedArcadePlayerType, 1, 5);

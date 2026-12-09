@@ -11,6 +11,7 @@ public class GameData : MonoBehaviour
     private static int pendingSelectedPlayerType = 1;
     private static int pendingSelectedPlayerLevel = 1;
     private static bool hasPendingSelectedPlayer;
+    private static int pendingStageManagerIndex = -1;
 
     public static GameData Instance;
 
@@ -25,10 +26,11 @@ public class GameData : MonoBehaviour
     }
 
     [Header("Stage Managers")]
-    [Tooltip("사용할 StageManager 프리팹을 하나 체크하세요. 아케이드 시작 또는 재시작 시 적용됩니다. 목록이 비어 있으면 기존 씬 매니저를 사용하고, 등록된 목록에서 모두 해제하면 스테이지를 시작하지 않습니다.")]
+    [Tooltip("Village Play 선택 순서는 Element 0 = Easy, 1 = Normal, 2 = Hard입니다. 아케이드 씬에서 직접 실행할 때는 사용 체크가 켜진 프리팹을 적용합니다.")]
     public List<StageManagerEntry> stageManagers = new List<StageManagerEntry>();
     private StageManager configuredStageManager;
     private StageManager configuredStageManagerPrefab;
+    private int selectedStageManagerIndex = -1;
 
     [Header("Player (compat)")]
     [Range(1, 5)] public int selectedPlayerType = 1;
@@ -137,7 +139,13 @@ public class GameData : MonoBehaviour
 
     void Awake()
     {
-        if (Instance != null && Instance != this) { Destroy(gameObject); return; }
+        if (Instance != null && Instance != this)
+        {
+            if (pendingStageManagerIndex >= 0 && IsArcadeScene(gameObject.scene))
+                Instance.stageManagers = stageManagers;
+            Destroy(gameObject);
+            return;
+        }
         Instance = this;
         bestScore = Mathf.Max(0, PlayerPrefs.GetInt(BestScoreKey));
         DontDestroyOnLoad(gameObject);
@@ -223,6 +231,8 @@ public class GameData : MonoBehaviour
 
         if (arcadeSceneActive)
         {
+            selectedStageManagerIndex = pendingStageManagerIndex;
+            pendingStageManagerIndex = -1;
             GameplayFramePacing.Acquire(this);
             ResetGame();
         }
@@ -416,6 +426,12 @@ public class GameData : MonoBehaviour
 
         if (Instance != null)
             Instance.ApplyPendingSelectedPlayer();
+    }
+
+    public static void SetPendingArcadeSelection(int playerType, int playerLevel, int stageManagerIndex)
+    {
+        pendingStageManagerIndex = stageManagerIndex;
+        SetPendingSelectedPlayer(playerType, playerLevel);
     }
 
     public void OnEscalatorContact(Escalator source)
@@ -619,11 +635,21 @@ public class GameData : MonoBehaviour
             return StageManager.Instance;
 
         StageManager prefab = null;
-        foreach (StageManagerEntry entry in stageManagers)
+        if (selectedStageManagerIndex >= 0)
         {
-            if (entry == null || !entry.use) continue;
-            prefab = entry.prefab;
-            break;
+            if (selectedStageManagerIndex < stageManagers.Count)
+                prefab = stageManagers[selectedStageManagerIndex]?.prefab;
+            if (prefab == null)
+                Debug.LogWarning($"Stage Managers Element {selectedStageManagerIndex}에 프리팹을 등록하세요.", this);
+        }
+        else
+        {
+            foreach (StageManagerEntry entry in stageManagers)
+            {
+                if (entry == null || !entry.use) continue;
+                prefab = entry.prefab;
+                break;
+            }
         }
 
         StageManager current = StageManager.Instance;

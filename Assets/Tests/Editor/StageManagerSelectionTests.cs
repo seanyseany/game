@@ -131,7 +131,7 @@ public sealed class StageManagerSelectionTests
         StageManager selected = StageManager.Instance;
         Assert.AreEqual(second.phaseBaseSpeed, selected.phaseBaseSpeed);
         int subscriptions = 0;
-        foreach (Delegate callback in GameData.OnRageStart.GetInvocationList())
+        foreach (Delegate callback in GameData.OnMachineGunTrigger.GetInvocationList())
         {
             if (callback.Target is StageManager) subscriptions++;
             Assert.IsFalse(ReferenceEquals(callback.Target, previous), "The old manager must unsubscribe.");
@@ -166,6 +166,33 @@ public sealed class StageManagerSelectionTests
         data.ResetGame();
         yield return RunReady(data);
         Assert.AreEqual(second.phaseBaseSpeed, StageManager.Instance.phaseBaseSpeed);
+    }
+
+    [UnityTest]
+    public IEnumerator PendingPlaySelectionUsesTheListIndexAndKeepsItForRetry()
+    {
+        GameData.SetPendingArcadeSelection(4, 3, 1);
+        GameData data = MakeData(Entry(null, false), Entry(first, false), Entry(second, true));
+        yield return RunReady(data);
+        Assert.AreEqual(4, data.selectedPlayerType);
+        Assert.AreEqual(3, data.playerLevels[4]);
+        StageManager selected = StageManager.Instance;
+        Assert.IsNotNull(selected);
+        Assert.AreEqual(first.phaseBaseSpeed, selected.phaseBaseSpeed);
+
+        data.ResetGame();
+        yield return RunReady(data);
+        Assert.AreSame(selected, StageManager.Instance);
+    }
+
+    [UnityTest]
+    public IEnumerator AnUnassignedPlayDifficultyDoesNotStartTheCheckedManager()
+    {
+        GameData.SetPendingArcadeSelection(1, 3, 0);
+        GameData data = MakeData(Entry(null, false), Entry(null, false), Entry(second, true));
+        LogAssert.Expect(LogType.Warning, "Stage Managers Element 0에 프리팹을 등록하세요.");
+        yield return RunReady(data);
+        Assert.IsNull(StageManager.Instance);
     }
 
     [UnityTest]

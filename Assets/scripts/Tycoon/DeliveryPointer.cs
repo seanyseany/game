@@ -16,6 +16,7 @@ namespace Tycoon
         private static PointerEventData pointerData;
         private static EventSystem pointerEventSystem;
         private Action<Vector2, int> pressed;
+        private ButtonPressScale pressScale;
 
         public static void Bind(GameObject target, Action<Vector2, int> callback)
         {
@@ -25,8 +26,18 @@ namespace Tycoon
             DeliveryRuntime.Ensure();
         }
 
+        internal static void AddPressScale(GameObject target, Transform artwork = null, Transform secondaryArtwork = null)
+        {
+            if (target.TryGetComponent(out DeliveryPointer pointer))
+                pointer.pressScale = new ButtonPressScale(target.transform, artwork, secondaryArtwork);
+        }
+
         private void OnEnable() { if (!targets.Contains(this)) targets.Add(this); }
-        private void OnDisable() { targets.Remove(this); }
+        private void OnDisable()
+        {
+            targets.Remove(this);
+            EndPressScale();
+        }
 
         internal static GameObject FindUiTarget(Vector2 screen) { return FindUiTargetForPanel(screen, null); }
 
@@ -86,10 +97,13 @@ namespace Tycoon
             {
                 if (target == null || target.pressed == null || !DeliveryView.Contains(target.gameObject, screen)) continue;
                 long order = 0;
-                Renderer ownRenderer = target.GetComponent<Renderer>();
-                Renderer[] renderers = ownRenderer != null ? new[] { ownRenderer } : target.GetComponentsInChildren<Renderer>();
-                foreach (Renderer renderer in renderers)
-                    order = Math.Max(order, (long)SortingLayer.GetLayerValueFromID(renderer.sortingLayerID) * 100000L + renderer.sortingOrder);
+                if (target.GetComponent<DeliveryPanel>() == null)
+                {
+                    Renderer ownRenderer = target.GetComponent<Renderer>();
+                    Renderer[] renderers = ownRenderer != null ? new[] { ownRenderer } : target.GetComponentsInChildren<Renderer>();
+                    foreach (Renderer renderer in renderers)
+                        order = Math.Max(order, (long)SortingLayer.GetLayerValueFromID(renderer.sortingLayerID) * 100000L + renderer.sortingOrder);
+                }
                 SortingGroup group = null;
                 foreach (SortingGroup ancestor in target.GetComponentsInParent<SortingGroup>())
                     if (ancestor.isActiveAndEnabled) { group = ancestor; break; }
@@ -107,7 +121,7 @@ namespace Tycoon
 
         private static bool IsPanelTarget(DeliveryPointer target)
         {
-            return target.GetComponentInParent<StoreIn>() != null || target.GetComponentInParent<BoxIn>() != null;
+            return target.GetComponentInParent<DeliveryPanel>() != null;
         }
 
         private static bool CanPassDecoration(GameObject graphic, DeliveryPointer panelTarget)
@@ -125,5 +139,7 @@ namespace Tycoon
         }
 
         internal void Press(Vector2 screen, int finger) { pressed?.Invoke(screen, finger); }
+        internal void BeginPressScale() => pressScale?.Begin();
+        internal void EndPressScale() => pressScale?.End();
     }
 }

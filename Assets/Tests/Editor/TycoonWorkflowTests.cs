@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Linq;
 using NUnit.Framework;
 using Tycoon;
+using UnityEditor;
 using UnityEngine;
 using ResourceItem = Tycoon.Resources;
 using UnityEngine.UI;
@@ -1428,12 +1429,14 @@ public sealed class TycoonWorkflowTests
             canvasRoot.AddComponent<Canvas>();
             GameObject shopRoot = Root("ShopButton"); shopRoot.transform.SetParent(canvasRoot.transform);
             Shop shop = shopRoot.AddComponent<Shop>();
+            Set(shop, "shopUiPrefab", AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/UI/shop UI.prefab"));
             GameObject playRoot = Root("PlayButton"); playRoot.transform.SetParent(canvasRoot.transform);
             Play play = playRoot.AddComponent<Play>();
+            Set(play, "playUiPrefab", AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/UI/Play UI.prefab"));
             shop.OpenShop();
             play.OpenPlayMenu();
-            GameObject shopPanel = ((RectTransform)typeof(Shop).GetField("panelRoot", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(shop)).gameObject;
-            GameObject playPanel = ((RectTransform)typeof(Play).GetField("panelRoot", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(play)).gameObject;
+            GameObject shopPanel = (GameObject)typeof(Shop).GetField("panelRoot", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(shop);
+            GameObject playPanel = (GameObject)typeof(Play).GetField("panelRoot", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(play);
             StoreIn store = StorePanel();
             BoxIn inventory = Inventory(1); inventory.Initialize();
             var open = new System.Action[] { shop.OpenShop, play.OpenPlayMenu, store.Show, inventory.Show };
@@ -1457,6 +1460,63 @@ public sealed class TycoonWorkflowTests
     }
 
     [Test]
+    public void ShopUsesAuthoredRowsAndClampsTheScrollButtonToTheTrack()
+    {
+        var property = typeof(VillageManagement).GetProperty("Instance");
+        VillageManagement previous = VillageManagement.Instance;
+        property.SetValue(null, village);
+        try
+        {
+            var camera = Root("Shop Camera").AddComponent<Camera>();
+            camera.tag = "MainCamera";
+            camera.orthographic = true;
+            camera.transform.position = Vector3.back * 10f;
+            Shop shop = Root("Shop").AddComponent<Shop>();
+            Set(shop, "shopUiPrefab", AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/UI/shop UI.prefab"));
+            Set(shop, "buildingSectionUI", AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Village/BuildingSectionUI.prefab")
+                .GetComponent<BuildingListUI>());
+            shop.OpenShop();
+            var panel = (VillageShopPanel)typeof(Shop).GetField("panel", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(shop);
+            Assert.IsNotNull(panel);
+            var scroll = panel.GetComponentInChildren<ScrollRect>();
+            Assert.IsNotNull(scroll.viewport.GetComponent<RectMask2D>());
+            Assert.Greater(scroll.content.childCount, 4);
+            var secondRow = scroll.content.GetChild(1).GetComponent<Button>();
+            Assert.AreEqual("list box(Clone)", secondRow.name);
+            var rowLabel = secondRow.GetComponentInChildren<TMP_Text>();
+            Assert.IsNotNull(rowLabel);
+            Assert.That(rowLabel.text, Is.Not.Empty.And.Not.EqualTo("List Item"));
+            Assert.IsFalse(rowLabel.raycastTarget);
+            GameObject buy = panel.transform.Find("buy button").gameObject;
+            GameObject unavailable = panel.transform.Find("x button").gameObject;
+            int backdropOrder = panel.GetComponent<SpriteRenderer>().sortingOrder;
+            foreach (GameObject purchaseState in new[] { buy, unavailable })
+            {
+                var sprite = purchaseState.GetComponent<SpriteRenderer>();
+                Assert.IsNotNull(sprite.sprite);
+                Assert.Greater(sprite.sortingOrder, backdropOrder);
+            }
+            Assert.AreNotEqual(buy.activeSelf, unavailable.activeSelf);
+            secondRow.onClick.Invoke();
+            Assert.AreNotEqual(buy.activeSelf, unavailable.activeSelf);
+            Assert.IsNull(panel.GetComponentInChildren<VillageShopItemInfo>().GetComponentInChildren<Button>());
+            Assert.IsTrue(secondRow.transform.Find("Selection").GetComponent<Image>().enabled);
+            Assert.IsFalse(scroll.content.GetChild(0).Find("Selection").GetComponent<Image>().enabled);
+            var track = panel.GetComponentsInChildren<BoxCollider2D>().Single(collider => collider.name == "scroll bar");
+            var thumb = track.GetComponentInChildren<BoxCollider2D>(true).transform.Find("scroll Button").GetComponent<BoxCollider2D>();
+            Canvas.ForceUpdateCanvases();
+            foreach (float normalized in new[] { 1f, 0f })
+            {
+                scroll.verticalNormalizedPosition = normalized;
+                Call(panel, "UpdateScrollButton");
+                float thumbEdge = thumb.transform.localPosition.y + thumb.offset.y + (normalized - 0.5f) * thumb.size.y;
+                Assert.That(thumbEdge, Is.EqualTo(track.offset.y + (normalized - 0.5f) * track.size.y).Within(0.0001f));
+            }
+        }
+        finally { property.SetValue(null, previous); }
+    }
+
+    [Test]
     public void ReapplyingNumberStyleReusesGlyphsAndDetectsChangesInsideSpriteArray()
     {
         Sprite[] digits = new Sprite[10];
@@ -1474,7 +1534,7 @@ public sealed class TycoonWorkflowTests
     }
 
     [Test]
-    public void PlayReusesUnchangedButtonsAndDefersHiddenListChangesUntilReopen()
+    public void PlayUsesTheAuthoredOptionsAndRestoresTheSelectedPlayerAndLevel()
     {
         var property = typeof(VillageManagement).GetProperty("Instance");
         VillageManagement previous = VillageManagement.Instance;
@@ -1482,21 +1542,41 @@ public sealed class TycoonWorkflowTests
         try
         {
             Play play = Root("Play").AddComponent<Play>();
-            Set(play, "arcadeScenes", new List<Play.ArcadeSceneEntry> { new Play.ArcadeSceneEntry() });
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/UI/Play UI.prefab");
+            Set(play, "playUiPrefab", prefab);
+            village.SaveData.purchasedPlayerTypes = new List<int> { 1, 2, 3, 4 };
             play.OpenPlayMenu();
-            var players = (List<Button>)typeof(Play).GetField("playerButtons", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(play);
-            var scenes = (List<Button>)typeof(Play).GetField("sceneButtons", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(play);
-            Button firstPlayer = players[0]; Button firstScene = scenes[0];
-            for (int i = 0; i < 20; i++) Call(play, "HandleSaveDataChanged", village.SaveData);
-            Assert.AreSame(firstPlayer, players[0]); Assert.AreSame(firstScene, scenes[0]);
-            int originalCount = players.Count;
+            var panel = (GameObject)typeof(Play).GetField("panelRoot", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(play);
+            Assert.AreEqual(prefab.name + "(Clone)", panel.name);
+            var options = panel.transform.Find("redLine Player pos").GetComponent<VillagePlayOptions>();
+            var serialized = new SerializedObject(options);
+            var showcase = (SpriteRenderer)serialized.FindProperty("showcase").objectReferenceValue;
+            var playerRedLine = ((GameObject)typeof(VillagePlayOptions).GetField("playerRedLine", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(options)).transform;
+            var levelRedLine = ((GameObject)typeof(VillagePlayOptions).GetField("levelRedLine", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(options)).transform;
+            var players = serialized.FindProperty("playerPositions");
+            for (int i = 0; i < players.arraySize; i++)
+            {
+                var position = (Collider2D)players.GetArrayElementAtIndex(i).objectReferenceValue;
+                Call(position.GetComponent<DeliveryPointer>(), "Press", Vector2.zero, -1);
+                Assert.AreEqual(position.transform.position, playerRedLine.position);
+                var preview = serialized.FindProperty("playerSprites").GetArrayElementAtIndex(i).objectReferenceValue;
+                Assert.IsNotNull(preview);
+                Assert.AreSame(preview, showcase.sprite);
+            }
+            Assert.AreEqual(4, village.SelectedArcadePlayerType, "Unowned players can be previewed without changing the saved playable character.");
+            var levels = serialized.FindProperty("levelPositions");
+            for (int i = 0; i < levels.arraySize; i++)
+            {
+                var position = (Collider2D)levels.GetArrayElementAtIndex(i).objectReferenceValue;
+                Call(position.GetComponent<DeliveryPointer>(), "Press", Vector2.zero, -1);
+                Assert.AreEqual(position.transform.position, levelRedLine.position);
+                Assert.AreEqual(i, village.SelectedArcadeDifficultyIndex);
+            }
             play.ClosePlayMenu();
-            village.ArcadePlayers[0].available = false;
-            Call(play, "HandleSaveDataChanged", village.SaveData);
-            Assert.AreSame(firstPlayer, players[0]); Assert.AreEqual(originalCount, players.Count);
             play.OpenPlayMenu();
-            Assert.AreEqual(originalCount - 1, players.Count);
-            Assert.AreSame(firstScene, scenes[0]);
+            Assert.AreSame(playerRedLine, panel.transform.Find("Player redLine(Clone)"));
+            Assert.AreEqual(((Collider2D)players.GetArrayElementAtIndex(3).objectReferenceValue).transform.position, playerRedLine.position);
+            Assert.AreEqual(((Collider2D)levels.GetArrayElementAtIndex(2).objectReferenceValue).transform.position, levelRedLine.position);
         }
         finally { property.SetValue(null, previous); }
     }

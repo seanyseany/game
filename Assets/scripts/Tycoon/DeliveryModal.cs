@@ -9,6 +9,9 @@ namespace Tycoon
     {
         private static readonly HashSet<DeliveryModal> panels = new HashSet<DeliveryModal>();
         internal System.Action CloseWindow;
+        internal BoxCollider2D OutsideBoundary;
+        internal GameObject Opener;
+        internal int OpenedFrame = -1;
 
         public static bool IsOpen
         {

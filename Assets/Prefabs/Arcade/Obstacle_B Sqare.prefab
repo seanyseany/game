@@ -96,9 +96,9 @@ GameObject:
   - component: {fileID: 8960574103554981864}
   - component: {fileID: 9199873860375495924}
   - component: {fileID: 7282200676567173215}
-  - component: {fileID: 5067514111778896862}
   - component: {fileID: 5142347755538961677}
   - component: {fileID: 939836912203931653}
+  - component: {fileID: 3486101670691557137}
   m_Layer: 0
   m_Name: Obstacle_B Sqare
   m_TagString: Obstacle
@@ -221,8 +221,38 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   moveDistance: 10
   isTop: 1
---- !u!61 &5067514111778896862
-BoxCollider2D:
+--- !u!114 &5142347755538961677
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6808910643372689471}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ee5948f023c3f4984a86ebc5ca20adc4, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ObstacleInfo
+  type: 3
+--- !u!114 &939836912203931653
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6808910643372689471}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5b5c095c583a7490498ed9e1c4f8e8b3, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::tangling
+  stretchAmountX: 0.03
+  stretchAmountY: 0.07
+  stretchSpeed: 4
+  stretchDuration: 1
+  useTriggerContact: 1
+--- !u!68 &3486101670691557137
+EdgeCollider2D:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
@@ -255,45 +285,31 @@ BoxCollider2D:
   m_UsedByEffector: 0
   m_CompositeOperation: 0
   m_CompositeOrder: 0
-  m_Offset: {x: -0.0049631596, y: -0.010167241}
-  m_SpriteTilingProperty:
-    border: {x: 0, y: 0, z: 0, w: 0}
-    pivot: {x: 0.5, y: 0.5}
-    oldSize: {x: 4.84, y: 1.82}
-    newSize: {x: 18.41, y: 1.77}
-    adaptiveTilingThreshold: 0.5
-    drawMode: 0
-    adaptiveTiling: 0
-  m_AutoTiling: 0
-  m_Size: {x: 4.4124675, y: 1.4895561}
+  m_Offset: {x: 0, y: 0}
   m_EdgeRadius: 0
---- !u!114 &5142347755538961677
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 6808910643372689471}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: ee5948f023c3f4984a86ebc5ca20adc4, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::ObstacleInfo
-  type: 3
---- !u!114 &939836912203931653
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 6808910643372689471}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 5b5c095c583a7490498ed9e1c4f8e8b3, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::tangling
-  stretchAmountX: 0.03
-  stretchAmountY: 0.07
-  stretchSpeed: 4
-  stretchDuration: 1
-  useTriggerContact: 1
+  m_Points:
+  - {x: 2.2890263, y: 0.5232529}
+  - {x: 2.2289724, y: 0.6594198}
+  - {x: 2.1087463, y: 0.73133075}
+  - {x: 1.2446065, y: 0.7540754}
+  - {x: -0.37966955, y: 0.7198068}
+  - {x: -1.1484431, y: 0.7314369}
+  - {x: -1.9240116, y: 0.78048223}
+  - {x: -2.1880198, y: 0.746887}
+  - {x: -2.258713, y: 0.6232554}
+  - {x: -2.2962055, y: 0.035080597}
+  - {x: -2.2906687, y: -0.42854837}
+  - {x: -2.2235336, y: -0.68284553}
+  - {x: -2.089361, y: -0.7455936}
+  - {x: -1.8732266, y: -0.78225607}
+  - {x: -1.3815247, y: -0.76806283}
+  - {x: 0.16464186, y: -0.79315597}
+  - {x: 1.5503032, y: -0.777874}
+  - {x: 2.2074957, y: -0.7294852}
+  - {x: 2.2711177, y: -0.6837514}
+  - {x: 2.2895331, y: -0.6026866}
+  - {x: 2.2753265, y: 0.57834053}
+  m_AdjacentStartPoint: {x: 0, y: 0}
+  m_AdjacentEndPoint: {x: 0, y: 0}
+  m_UseAdjacentStartPoint: 0
+  m_UseAdjacentEndPoint: 0

@@ -55,6 +55,34 @@ namespace Tycoon
             else DeliveryPointer.Bind(target, (position, finger) => callback());
         }
 
+        internal static void BindScaledClick(GameObject target, Action callback, Transform artwork = null,
+            Transform secondaryArtwork = null)
+        {
+            if (target == null)
+                return;
+
+            BindClick(target, callback);
+            if (target.TryGetComponent(out Button button))
+                ButtonPressFeedback.Attach(button);
+            else
+                DeliveryPointer.AddPressScale(target, artwork, secondaryArtwork);
+        }
+
+        internal static void BindScaledRelease(Collider2D target, MonoBehaviour owner, Action callback)
+        {
+            if (target == null)
+                return;
+
+            DeliveryPointer.Bind(target.gameObject, (screen, finger) =>
+                DeliveryRuntime.Ensure().BeginDrag(owner, screen, finger, null, (release, cancelled) =>
+                {
+                    if (!cancelled && owner != null && owner.isActiveAndEnabled && target != null &&
+                        target.isActiveAndEnabled && target.OverlapPoint(WorldPoint(release, target.transform.position.z)))
+                        callback();
+                }));
+            DeliveryPointer.AddPressScale(target.gameObject);
+        }
+
         public static GameObject SpawnBadge(GameObject prefab, Transform anchor)
         {
             SpriteRenderer sprite = prefab.GetComponent<SpriteRenderer>();
@@ -158,7 +186,7 @@ namespace Tycoon
                 RectTransform rect = (RectTransform)label.transform;
                 rect.sizeDelta = new Vector2(180f, 50f);
                 Text ui = label.GetComponent<Text>();
-                ui.font = UnityEngine.Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                ui.font = GameTextFont.ForLegacyText;
                 ui.fontSize = 26;
                 ui.alignment = TextAnchor.MiddleCenter;
                 ui.color = new Color(0.2f, 0.12f, 0.08f);
@@ -170,13 +198,16 @@ namespace Tycoon
                 label = new GameObject("DeliveryText", typeof(TextMesh));
                 label.transform.SetParent(anchor, false);
                 TextMesh mesh = label.GetComponent<TextMesh>();
+                mesh.font = GameTextFont.ForLegacyText;
                 mesh.anchor = TextAnchor.MiddleCenter;
                 mesh.alignment = TextAlignment.Center;
                 mesh.fontSize = 64;
                 mesh.characterSize = 0.075f;
                 mesh.color = new Color(0.2f, 0.12f, 0.08f);
                 mesh.text = text;
-                label.GetComponent<MeshRenderer>().sortingOrder = sortingOrder;
+                MeshRenderer renderer = label.GetComponent<MeshRenderer>();
+                renderer.sharedMaterial = mesh.font.material;
+                renderer.sortingOrder = sortingOrder;
             }
             return label;
         }

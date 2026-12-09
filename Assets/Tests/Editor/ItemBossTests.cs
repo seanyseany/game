@@ -691,7 +691,7 @@ public sealed class ItemBossTests
     }
 
     [UnityTest]
-    public IEnumerator RageHitsDamageWithoutBouncingAndPoolTheBodyPartsAndDrops()
+    public IEnumerator RageHitsDamageAndBounceAndPoolTheBodyPartsAndDrops()
     {
         ItemBoss prefab = LoadPrefab();
         ItemBoss configured = Object.Instantiate(prefab, Vector3.up * 100f, Quaternion.identity);
@@ -734,25 +734,28 @@ public sealed class ItemBossTests
         boss.Reinit();
 
         rage.SetValue(owner, true);
-        Vector2 velocity = (Vector2)movement.GetValue(boss);
-        Vector3 scale = boss.transform.localScale;
+        var markers = (Transform[])typeof(ItemBoss).GetField("destroyPartsPositions", Private).GetValue(boss);
+        Vector3[] defeatPartsPositions = markers.Select(marker => marker.position).ToArray();
+        float bounceSpeed = Mathf.Abs(boss.verticalSpeed) * boss.bounceFactor;
         Hitbox firstHit = CreateHitbox(owner, boss.transform.position + Vector3.up * 0.5f);
         SimulateContact();
         Assert.That(remainingLives.GetValue(boss), Is.EqualTo(2));
         Assert.That(body.sprite, Is.SameAs(fullSprite));
         Assert.That(body.color.g, Is.LessThan(1f));
         Assert.That(Object.FindObjectsByType<AnimatorAutoDespawn>(FindObjectsSortMode.None), Is.Empty);
-        Assert.That(movement.GetValue(boss), Is.EqualTo(velocity));
-        Assert.That(boss.transform.localScale, Is.EqualTo(scale));
-        Assert.That(bounce.GetValue(boss), Is.Null);
+        Vector2 downwardBounce = new Vector2(boss.horizontalSpeed, -bounceSpeed);
+        Assert.That(movement.GetValue(boss), Is.EqualTo(downwardBounce));
+        var firstStretch = (Coroutine)bounce.GetValue(boss);
+        Assert.That(firstStretch, Is.Not.Null);
         boss.SendMessage("OnTriggerEnter2D", firstHit.GetComponent<Collider2D>());
         Assert.That(remainingLives.GetValue(boss), Is.EqualTo(2));
+        Assert.That(movement.GetValue(boss), Is.EqualTo(downwardBounce));
+        Assert.That(bounce.GetValue(boss), Is.SameAs(firstStretch));
         firstHit.gameObject.SetActive(false);
 
         var lightning = new GameObject("Rage attack", typeof(BoxCollider2D), typeof(ZigzagLightning)).GetComponent<ZigzagLightning>();
-        lightning.transform.position = boss.transform.position + Vector3.up * 0.5f;
+        lightning.transform.position = boss.transform.position + Vector3.down * 0.5f;
         lightning.SetOwner(owner);
-        var markers = (Transform[])typeof(ItemBoss).GetField("destroyPartsPositions", Private).GetValue(boss);
         Vector3[] halfHealthPositions = markers.Select(marker => marker.position).ToArray();
         SimulateContact();
         Assert.That(remainingLives.GetValue(boss), Is.EqualTo(1));
@@ -763,13 +766,11 @@ public sealed class ItemBossTests
         Assert.That(spawnedPositions, Is.Unique);
         Assert.That(spawnedPositions, Is.SubsetOf(halfHealthPositions));
         Assert.That(Object.FindObjectsByType<ItemBossDrop>(FindObjectsSortMode.None), Is.Empty);
-        Assert.That(movement.GetValue(boss), Is.EqualTo(velocity));
-        Assert.That(boss.transform.localScale, Is.EqualTo(scale));
-        Assert.That(bounce.GetValue(boss), Is.Null);
+        Assert.That(movement.GetValue(boss), Is.EqualTo(new Vector2(boss.horizontalSpeed, bounceSpeed)));
+        Assert.That(bounce.GetValue(boss), Is.Not.Null.And.Not.SameAs(firstStretch));
         lightning.gameObject.SetActive(false);
 
         Vector3 defeatPosition = boss.transform.position;
-        Vector3[] defeatPartsPositions = markers.Select(marker => marker.position).ToArray();
         CreateHitbox(owner, defeatPosition);
         float contactTime = Time.time;
         SimulateContact();

@@ -8,19 +8,24 @@ public class obstacleWiggling : MonoBehaviour
 
     private ObstacleRageMover rageMover;
     private Transform obstacleTransform;
+    private Mover mover;
     private Collider2D triggerCollider;
     private Coroutine moveCo;
     private bool triggered;
-
-    private void Awake()
-    {
-        CacheReferences();
-    }
 
     private void OnEnable()
     {
         triggered = false;
         CacheReferences();
+    }
+
+    private void OnDisable()
+    {
+        if (moveCo != null)
+        {
+            StopCoroutine(moveCo);
+            moveCo = null;
+        }
     }
 
     private void Reset()
@@ -111,6 +116,7 @@ public class obstacleWiggling : MonoBehaviour
 
         rageMover = GetComponentInParent<ObstacleRageMover>();
         obstacleTransform = rageMover != null ? rageMover.transform : transform.parent;
+        mover = ObstacleWigglingControl.FindMover(obstacleTransform);
     }
 
     private void StartMoveTo(float targetY)
@@ -125,21 +131,27 @@ public class obstacleWiggling : MonoBehaviour
 
     private IEnumerator MoveYTo(float targetY)
     {
+        var speedControl = GetComponent<ObstacleWigglingControl>();
         float startY = obstacleTransform.position.y;
         float elapsed = 0f;
         float duration = Mathf.Max(0.0001f, moveDuration);
 
         while (elapsed < duration)
         {
-            elapsed += Time.deltaTime;
-            Vector3 pos = obstacleTransform.position;
-            float y = Mathf.Lerp(startY, targetY, elapsed / duration);
-            obstacleTransform.position = new Vector3(pos.x, y, pos.z);
+            float speedMultiplier = speedControl != null
+                ? speedControl.GetSpeedMultiplier(mover)
+                : ObstacleWigglingControl.CalculateSpeedMultiplier(mover);
+            float delta = Time.deltaTime * speedMultiplier;
+            if (delta > 0f)
+            {
+                elapsed += delta;
+                Vector3 pos = obstacleTransform.position;
+                float y = Mathf.Lerp(startY, targetY, elapsed / duration);
+                obstacleTransform.position = new Vector3(pos.x, y, pos.z);
+            }
             yield return null;
         }
 
-        Vector3 finalPos = obstacleTransform.position;
-        obstacleTransform.position = new Vector3(finalPos.x, targetY, finalPos.z);
         moveCo = null;
     }
 }

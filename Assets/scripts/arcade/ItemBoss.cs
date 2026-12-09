@@ -186,6 +186,8 @@ public class ItemBoss : ObstacleMover
             bodySprite.sprite = halfHealthSprite;
             SpawnDestroyParts(ObjectPool.Instance, pickTwo: true);
         }
+
+        BounceAwayFrom(source);
     }
 
     protected override void BounceAwayFrom(Collider2D other)

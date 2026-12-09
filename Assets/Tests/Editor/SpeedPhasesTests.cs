@@ -62,6 +62,211 @@ public sealed class SpeedPhasesTests
     }
 
     [UnityTest]
+    public IEnumerator BossSpawnsOneMonsterPhaseAfterRageAndPoolsItPastTheRootBoundary()
+    {
+        data.stageSpeedMult = 0f;
+        GameObject first = MakePhase("Boss monster phase A");
+        GameObject second = MakePhase("Boss monster phase B");
+        first.GetComponentInChildren<PhaseEndTrigger>(true).transform.localPosition = Vector3.left * 100f;
+        second.GetComponentInChildren<PhaseEndTrigger>(true).transform.localPosition = Vector3.left * 100f;
+        var boss = new GameObject("Boss").AddComponent<Boss>();
+        FieldInfo monsterPhases = typeof(Boss).GetField("monsterPhasePrefabs", Private);
+        monsterPhases.SetValue(boss, new[] { first, null, second });
+        boss.enterMoveTime = 0f;
+        boss.fireRepeatCount = 0;
+        boss.rageDoorOpenTime = 0.1f;
+        boss.rageFirstShotDelay = 0f;
+        boss.rageBurstCount = 1;
+        boss.rageBurstFireDuration = 0.01f;
+        boss.restAfterRepeats = 10f;
+        boss.Begin();
+        Assert.AreEqual(0, Active.Count);
+
+        float deadline = Time.time + 2f;
+        while (Active.Count == 0 && Time.time < deadline)
+            yield return null;
+
+        Assert.AreEqual(1, Active.Count);
+        GameObject phase = LastObject;
+        GameObject selectedPrefab = Prefabs[phase];
+        Assert.That(selectedPrefab, Is.EqualTo(first).Or.EqualTo(second));
+        Assert.AreEqual(new Vector3(44f, 0f, 0f), phase.transform.position);
+        manager.OnPhasePassed(phase.GetComponentInChildren<PhaseEndTrigger>());
+        Assert.AreEqual(1, Active.Count);
+
+        FieldInfo despawnTimer = typeof(StageManager).GetField("despawnCheckTimer", Private);
+        phase.transform.position = Vector3.left * 35f;
+        despawnTimer.SetValue(manager, 0.05f);
+        Call("Update");
+        Assert.IsTrue(phase.activeSelf);
+        phase.transform.position = Vector3.left * 35.01f;
+        despawnTimer.SetValue(manager, 0.05f);
+        Call("Update");
+        Assert.IsFalse(phase.activeSelf);
+        Assert.AreEqual(0, Active.Count);
+
+        monsterPhases.SetValue(boss, new[] { selectedPrefab });
+        typeof(Boss).GetMethod("SpawnMonsterPhase", Private).Invoke(boss, null);
+        Assert.AreSame(phase, LastObject);
+        Assert.AreEqual(new Vector3(44f, 0f, 0f), phase.transform.position);
+        manager.ClearAllPhases();
+        Assert.IsFalse(phase.activeSelf);
+    }
+
+    [UnityTest]
+    public IEnumerator BossResumesNormalAttacksAfterItsMonsterPhaseReachesTheDetector()
+    {
+        data.stageSpeedMult = 0f;
+        var boss = new GameObject("Boss").AddComponent<Boss>();
+        GameObject monsterPhase = MakePhase("Boss monster phase");
+        int triggerLayer = LayerMask.NameToLayer("PhaseTrigger");
+        monsterPhase.GetComponentInChildren<PhaseEndTrigger>(true).gameObject.layer = triggerLayer;
+        typeof(Boss).GetField("monsterPhasePrefabs", Private)
+            .SetValue(boss, new[] { monsterPhase });
+        boss.bossMissilePrefab = new GameObject("Normal missile", typeof(BossMissile));
+        boss.initialMissileSpeed = boss.missileSpeed = 0f;
+        boss.enterMoveTime = boss.loadDelay = boss.moveAfterLoad = boss.preFireStop = 0f;
+        boss.moveBetweenShots = boss.moveAfterShots = boss.rageDoorOpenTime = boss.rageFirstShotDelay = 0f;
+        boss.fireRepeatCount = boss.rageBurstCount = 1;
+        boss.rageBurstFireDuration = 0.01f;
+        boss.restAfterRepeats = 0.05f;
+        boss.Begin();
+
+        float deadline = Time.time + 2f;
+        while (Active.Count == 0 && Time.time < deadline)
+            yield return null;
+        Assert.AreEqual(1, Active.Count);
+        var monsterTrigger = LastObject.GetComponentInChildren<PhaseEndTrigger>();
+        Assert.AreEqual(3, Object.FindObjectsByType<BossMissile>(FindObjectsSortMode.None).Length);
+
+        GameObject otherPhase = MakePhase("Unrelated phase");
+        var otherTrigger = otherPhase.GetComponentInChildren<Collider2D>(true);
+        otherTrigger.gameObject.layer = triggerLayer;
+        otherPhase.transform.position = Vector3.right * 100f;
+        otherPhase.SetActive(true);
+        var detector = new GameObject("Phase detector", typeof(BoxCollider2D), typeof(Rigidbody2D));
+        detector.layer = LayerMask.NameToLayer("Detector");
+        detector.transform.position = otherPhase.transform.position;
+        detector.GetComponent<Rigidbody2D>().gravityScale = 0f;
+        detector.GetComponent<BoxCollider2D>().isTrigger = true;
+        detector.AddComponent<PhaseDetector>();
+        Physics2D.SyncTransforms();
+
+        float beforeDetection = Time.time + 0.2f;
+        while (Time.time < beforeDetection)
+            yield return null;
+        Assert.IsFalse(otherTrigger.enabled);
+        Assert.IsTrue(monsterTrigger.GetComponent<Collider2D>().enabled);
+        Assert.AreEqual(3, Object.FindObjectsByType<BossMissile>(FindObjectsSortMode.None).Length);
+
+        detector.transform.position = monsterTrigger.transform.position;
+        Physics2D.SyncTransforms();
+        deadline = Time.time + 2f;
+        while (Object.FindObjectsByType<BossMissile>(FindObjectsSortMode.None).Length == 3 && Time.time < deadline)
+            yield return null;
+        Assert.IsFalse(monsterTrigger.GetComponent<Collider2D>().enabled);
+        Assert.Greater(Object.FindObjectsByType<BossMissile>(FindObjectsSortMode.None).Length, 3);
+    }
+
+    [UnityTest]
+    public IEnumerator BossMonsterMissileSpawnerDoesNotFireAgainAfterRagePause()
+    {
+        Player hero = MakePlayer(out _);
+        data.stageSpeedMult = 0f;
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Arcade/Monster/stage 0.prefab");
+        var hasPassed = (System.Func<bool>)typeof(StageManager).GetMethod("SpawnBossMonsterPhase", Private)
+            .Invoke(manager, new object[] { prefab });
+        GameObject phase = LastObject;
+        MissileSpawner spawner = phase.GetComponentInChildren<MissileSpawner>();
+        Assert.AreEqual(1, phase.GetComponentsInChildren<MissileSpawner>().Length);
+        spawner.missileSpeedMultiplier = 0f;
+        phase.transform.position += Vector3.left * (spawner.transform.position.x - spawner.fireX + 0.1f);
+
+        float deadline = Time.time + 2f;
+        while (Object.FindObjectsByType<Missile>(FindObjectsSortMode.None).Length == 0 && Time.time < deadline)
+            yield return null;
+        Assert.AreEqual(1, Object.FindObjectsByType<Missile>(FindObjectsSortMode.None).Length);
+        Assert.IsFalse(hasPassed());
+
+        var freeze = RageTransformFreezeController.Instance;
+        freeze.Begin(hero, 0.1f);
+        while (RageTransformFreezeController.IsGameplayPauseActive)
+            yield return null;
+
+        var trigger = phase.GetComponentInChildren<PhaseEndTrigger>();
+        var detector = new GameObject("Phase detector", typeof(BoxCollider2D), typeof(Rigidbody2D));
+        detector.layer = LayerMask.NameToLayer("Detector");
+        detector.GetComponent<Rigidbody2D>().gravityScale = 0f;
+        detector.GetComponent<BoxCollider2D>().isTrigger = true;
+        detector.AddComponent<PhaseDetector>();
+        detector.transform.position = trigger.transform.position;
+        Physics2D.SyncTransforms();
+
+        deadline = Time.time + 2f;
+        while (Time.time < deadline)
+            yield return null;
+        Assert.IsTrue(hasPassed());
+        Assert.AreEqual(1, Object.FindObjectsByType<Missile>(FindObjectsSortMode.None).Length,
+            "The same monster-phase spawner must only fire once through a rage transformation and phase detection.");
+    }
+
+    [UnityTest]
+    public IEnumerator ObstacleWiggleUsesThePhaseMoverSpeedAndResetsForPoolReuse()
+    {
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Arcade/stage 3/stage 3-21.prefab");
+        Assert.IsNotNull(prefab);
+        manager.phaseBaseSpeed = 5f;
+        manager.speedMult1 = 2f;
+        data.defaultStageSpeedMult = 0.7f;
+        MethodInfo spawn = typeof(StageManager).GetMethod("SpawnSelectedPhase", Private);
+        object[] spawnArgs = { prefab, 3, false, false, false };
+        spawn.Invoke(manager, spawnArgs);
+        GameObject phase = LastObject;
+        var wiggling = phase.GetComponentInChildren<obstacleWiggling>();
+        Transform obstacle = (Transform)typeof(obstacleWiggling).GetField("obstacleTransform", Private).GetValue(wiggling);
+        float duration = (float)typeof(obstacleWiggling).GetField("moveDuration", Private).GetValue(wiggling);
+
+        yield return null;
+        Assert.Greater(Time.deltaTime, 0f);
+        const float distance = 2f;
+        MethodInfo move = typeof(obstacleWiggling).GetMethod("MoveYTo", Private);
+        var movement = (IEnumerator)move.Invoke(wiggling, new object[] { obstacle.position.y + distance });
+        foreach (float speedRatio in new[] { 1f, 0f, 0.2f, 1f })
+        {
+            data.stageSpeedMult = data.defaultStageSpeedMult * speedRatio;
+            Call("FixedUpdate");
+            float previousY = obstacle.position.y;
+            Assert.IsTrue(movement.MoveNext());
+            float expectedDelta = distance / duration * Time.deltaTime * speedRatio;
+            Assert.That(obstacle.position.y - previousY, Is.EqualTo(expectedDelta).Within(0.00001f));
+        }
+
+        var control = wiggling.gameObject.AddComponent<ObstacleWigglingControl>();
+        var overrideMover = new GameObject("Wiggle speed source").AddComponent<Mover>();
+        overrideMover.applyStageSpeedMultiplier = false;
+        overrideMover.ApplyPhaseMultiplier(0.2f);
+        var serializedControl = new SerializedObject(control);
+        serializedControl.FindProperty("moverOverride").objectReferenceValue = overrideMover;
+        serializedControl.ApplyModifiedPropertiesWithoutUndo();
+        float overrideStartY = obstacle.position.y;
+        movement = (IEnumerator)move.Invoke(wiggling, new object[] { overrideStartY + distance });
+        Assert.IsTrue(movement.MoveNext());
+        Assert.That(obstacle.position.y - overrideStartY,
+            Is.EqualTo(distance / duration * Time.deltaTime * 0.2f).Within(0.00001f));
+
+        MethodInfo trigger = typeof(obstacleWiggling).GetMethod("TriggerWiggle", Private);
+        FieldInfo routine = typeof(obstacleWiggling).GetField("moveCo", Private);
+        trigger.Invoke(wiggling, null);
+        Assert.IsNotNull(routine.GetValue(wiggling));
+        manager.ClearAllPhases();
+        spawn.Invoke(manager, spawnArgs);
+        Assert.AreSame(phase, LastObject);
+        Assert.IsNull(routine.GetValue(wiggling));
+        trigger.Invoke(wiggling, null);
+        Assert.IsNotNull(routine.GetValue(wiggling));
+    }
+
+    [UnityTest]
     public IEnumerator SpeedEntryShowsSpeedModeOnceAndRunScoreAccumulatesAtOneAndAHalfRate()
     {
         Player hero = MakePlayer(out _);

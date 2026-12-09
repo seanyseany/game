@@ -57,13 +57,11 @@ public class Boss : MonoBehaviour, IReinitializeOnEnable
     public float moveBetweenShots = 0.5f;
     public float moveAfterShots = 1f;
     public int fireRepeatCount = 5;
+    [Tooltip("스폰할 몬스터 페이즈가 없을 때 분노 공격 후 대기 시간")]
     public float restAfterRepeats = 5f;
 
-    [Header("Monster Spawn After Rage")]
-    public GameObject monsterPrefab;
-    public Vector3 monsterSpawnWorldPos = new Vector3(16f, -3f, 0f);
-    public int monsterSpawnCount = 13;
-    public float monsterSpawnInterval = 0.3f;
+    [Header("Monster Phase After Rage")]
+    [SerializeField] private GameObject[] monsterPhasePrefabs;
 
     [Header("Missile")]
     [Min(0f)]
@@ -314,7 +312,21 @@ public class Boss : MonoBehaviour, IReinitializeOnEnable
             }
 
             yield return CoRageLaserSequence();
-            yield return CoRestAndSpawnEnemies(restAfterRepeats);
+            if (state != State.Active)
+                yield break;
+
+            var hasMonsterPhasePassed = SpawnMonsterPhase();
+            if (hasMonsterPhasePassed == null)
+            {
+                yield return CoRoamForSeconds(restAfterRepeats);
+                continue;
+            }
+
+            while (state == State.Active && (!hasMonsterPhasePassed() || RageTransformFreezeController.ShouldSkipGameplayFrame()))
+            {
+                RoamTick();
+                yield return null;
+            }
         }
     }
 
@@ -482,26 +494,24 @@ public class Boss : MonoBehaviour, IReinitializeOnEnable
         yield return null;
     }
 
-    // ===================== MONSTER SPAWN =====================
-    private IEnumerator CoRestAndSpawnEnemies(float restSec)
+    private System.Func<bool> SpawnMonsterPhase()
     {
-        if (state != State.Active) yield break;
+        StageManager stageManager = StageManager.Instance;
+        if (stageManager == null || monsterPhasePrefabs == null)
+            return null;
 
-        int spawned = 0;
-        int total = Mathf.Max(0, monsterSpawnCount);
-        float interval = Mathf.Max(0.01f, monsterSpawnInterval);
-
-        while (state == State.Active && spawned < total)
+        GameObject selected = null;
+        int validCount = 0;
+        foreach (GameObject prefab in monsterPhasePrefabs)
         {
-            if (monsterPrefab != null)
-                Instantiate(monsterPrefab, monsterSpawnWorldPos, Quaternion.identity);
-
-            spawned++;
-            yield return CoRoamForSeconds(interval);
+            if (prefab == null || prefab.GetComponentInChildren<PhaseEndTrigger>(true) == null)
+                continue;
+            validCount++;
+            if (Random.Range(0, validCount) == 0)
+                selected = prefab;
         }
 
-        // 스폰 후 텀(기본 5초) 동안 로밍 유지
-        yield return CoRoamForSeconds(restSec);
+        return selected != null ? stageManager.SpawnBossMonsterPhase(selected) : null;
     }
 
     private IEnumerator CoRageLaserSequence()

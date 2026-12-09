@@ -63,6 +63,7 @@ GameObject:
   - component: {fileID: 5640762693321249299}
   - component: {fileID: 656878432099125245}
   - component: {fileID: 3114897521018513780}
+  - component: {fileID: 5380770122801307696}
   m_Layer: 0
   m_Name: detector
   m_TagString: Untagged
@@ -145,6 +146,19 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::obstacleWiggling
   moveDistance: 4
   moveDuration: 5.7
+--- !u!114 &5380770122801307696
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3631549002507572764}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 670b14f4222648a0af9d2612cb3ac3ed, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ObstacleWigglingControl
+  moverOverride: {fileID: -7896416710665320864}
 --- !u!1 &6408388704846824157
 GameObject:
   m_ObjectHideFlags: 0
@@ -156,6 +170,7 @@ GameObject:
   - component: {fileID: 1653056295506774098}
   - component: {fileID: 7382957346863131950}
   - component: {fileID: 3741413727219617985}
+  - component: {fileID: 7325291743222593910}
   m_Layer: 0
   m_Name: detector
   m_TagString: Untagged
@@ -238,6 +253,19 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::obstacleWiggling
   moveDistance: 4
   moveDuration: 8.1
+--- !u!114 &7325291743222593910
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6408388704846824157}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 670b14f4222648a0af9d2612cb3ac3ed, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ObstacleWigglingControl
+  moverOverride: {fileID: -7896416710665320864}
 --- !u!1 &7046479033294636618
 GameObject:
   m_ObjectHideFlags: 0
@@ -249,6 +277,7 @@ GameObject:
   - component: {fileID: 5910448358470037556}
   - component: {fileID: 2658334408668036687}
   - component: {fileID: 699650012286145256}
+  - component: {fileID: 3371339374301218885}
   m_Layer: 0
   m_Name: detector
   m_TagString: Untagged
@@ -331,6 +360,19 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::obstacleWiggling
   moveDistance: 4
   moveDuration: 8.1
+--- !u!114 &3371339374301218885
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7046479033294636618}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 670b14f4222648a0af9d2612cb3ac3ed, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ObstacleWigglingControl
+  moverOverride: {fileID: -7896416710665320864}
 --- !u!1 &7899130818146922455
 GameObject:
   m_ObjectHideFlags: 0
@@ -342,6 +384,7 @@ GameObject:
   - component: {fileID: 3456857008639988298}
   - component: {fileID: 4614873889567117019}
   - component: {fileID: 8073147685104801090}
+  - component: {fileID: 3921235399646439090}
   m_Layer: 0
   m_Name: detector
   m_TagString: Untagged
@@ -424,6 +467,19 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::obstacleWiggling
   moveDistance: 4
   moveDuration: 5.7
+--- !u!114 &3921235399646439090
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7899130818146922455}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 670b14f4222648a0af9d2612cb3ac3ed, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ObstacleWigglingControl
+  moverOverride: {fileID: -7896416710665320864}
 --- !u!1001 &59056193854508509
 PrefabInstance:
   m_ObjectHideFlags: 0

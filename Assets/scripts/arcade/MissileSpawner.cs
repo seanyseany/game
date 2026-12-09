@@ -43,7 +43,7 @@ public class MissileSpawner : MonoBehaviour
 
     void Update()
     {
-        if (isResetting) return;
+        if (isResetting || RageTransformFreezeController.IsGameplayPauseActive) return;
 
         // 스포너가 fireX 라인을 지나갈 때 1회 발사
         if (!fired && transform.position.x <= fireX)
@@ -70,6 +70,11 @@ public class MissileSpawner : MonoBehaviour
             while (elapsed < followTime)
             {
                 if (isResetting) yield break;
+                if (RageTransformFreezeController.IsGameplayPauseActive)
+                {
+                    yield return null;
+                    continue;
+                }
 
                 if (player == null)
                 {
@@ -93,10 +98,11 @@ public class MissileSpawner : MonoBehaviour
             // 마지막 LOCK_EARLY_TIME 동안은 Y를 고정해 급회피 반응을 유지
             float lockWait = totalTime - followTime;
             float waited = 0f;
-            while (waited < lockWait)
+            while (waited < lockWait || RageTransformFreezeController.IsGameplayPauseActive)
             {
                 if (isResetting) yield break;
-                waited += Time.deltaTime;
+                if (!RageTransformFreezeController.IsGameplayPauseActive)
+                    waited += Time.deltaTime;
                 yield return null;
             }
 

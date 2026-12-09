@@ -9,6 +9,26 @@ using Object = UnityEngine.Object;
 
 public sealed class ArcadeObstacleMotionTests
 {
+    [Test]
+    public void ObstacleWigglingControlAttachesToAnExistingDetector()
+    {
+        const string scriptPath = "Assets/scripts/arcade/ObstacleWigglingControl.cs";
+        var script = AssetDatabase.LoadAssetAtPath<MonoScript>(scriptPath);
+        Assert.IsNotNull(script);
+        var detector = new GameObject("Wiggling detector");
+        try
+        {
+            detector.AddComponent<obstacleWiggling>();
+            var control = Undo.AddComponent(detector, script.GetClass());
+            Assert.IsInstanceOf<ObstacleWigglingControl>(control);
+            Assert.AreEqual(1, detector.GetComponents<obstacleWiggling>().Length);
+        }
+        finally
+        {
+            Object.DestroyImmediate(detector);
+        }
+    }
+
     [UnityTearDown]
     public IEnumerator Cleanup()
     {

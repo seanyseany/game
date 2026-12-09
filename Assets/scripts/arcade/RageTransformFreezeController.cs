@@ -175,7 +175,6 @@ public class RageTransformFreezeController : MonoBehaviour
         DisableBehaviourGroup<LeftRightObstacle>(player);
         DisableBehaviourGroup<RightLeftObstacle>(player);
         DisableBehaviourGroup<ObstacleMover>(player);
-        DisableBehaviourGroup<MissileSpawner>(player);
         DisableBehaviourGroup<BackgroundScroller>(player);
         DisableBehaviourGroup<BackgroundScrollerException>(player);
         DisableBehaviourGroup<BackgroundLaneSpawner>(player);

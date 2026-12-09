@@ -105,11 +105,11 @@ GameObject:
   - component: {fileID: 6250471659015609297}
   - component: {fileID: 2125451120311626279}
   - component: {fileID: 717616471276769067}
-  - component: {fileID: 6112507093403058275}
   - component: {fileID: 5146548760465615749}
   - component: {fileID: 4380102930729139921}
   - component: {fileID: 1635125912927288605}
   - component: {fileID: 1671458346784241531}
+  - component: {fileID: 2861804699065141300}
   m_Layer: 0
   m_Name: Obstacle_D upMove
   m_TagString: Obstacle
@@ -232,64 +232,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   moveDistance: 10
   isTop: 0
---- !u!68 &6112507093403058275
-EdgeCollider2D:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 4030561348664001745}
-  m_Enabled: 1
-  serializedVersion: 3
-  m_Density: 1
-  m_Material: {fileID: 0}
-  m_IncludeLayers:
-    serializedVersion: 2
-    m_Bits: 0
-  m_ExcludeLayers:
-    serializedVersion: 2
-    m_Bits: 0
-  m_LayerOverridePriority: 0
-  m_ForceSendLayers:
-    serializedVersion: 2
-    m_Bits: 4294967295
-  m_ForceReceiveLayers:
-    serializedVersion: 2
-    m_Bits: 4294967295
-  m_ContactCaptureLayers:
-    serializedVersion: 2
-    m_Bits: 4294967295
-  m_CallbackLayers:
-    serializedVersion: 2
-    m_Bits: 4294967295
-  m_IsTrigger: 1
-  m_UsedByEffector: 0
-  m_CompositeOperation: 0
-  m_CompositeOrder: 0
-  m_Offset: {x: 0, y: 0}
-  m_EdgeRadius: 0
-  m_Points:
-  - {x: -3.4082794, y: -4.7331257}
-  - {x: -2.9749823, y: -2.040165}
-  - {x: -2.7439249, y: 0.07763219}
-  - {x: -2.3510475, y: 3.0251002}
-  - {x: -2.110321, y: 3.7742212}
-  - {x: -1.9332101, y: 4.0206223}
-  - {x: -1.4599451, y: 4.290196}
-  - {x: -0.40129673, y: 4.2011824}
-  - {x: 0.27108002, y: 4.1547666}
-  - {x: 1.2335438, y: 4.2876096}
-  - {x: 1.6740781, y: 4.291033}
-  - {x: 2.0413036, y: 4.147497}
-  - {x: 2.2642863, y: 3.8764062}
-  - {x: 2.5715072, y: 2.7282708}
-  - {x: 2.7817037, y: -0.3296848}
-  - {x: 3.265638, y: -4.743186}
-  - {x: -3.679926, y: -4.6240664}
-  m_AdjacentStartPoint: {x: 0, y: 0}
-  m_AdjacentEndPoint: {x: 0, y: 0}
-  m_UseAdjacentStartPoint: 0
-  m_UseAdjacentEndPoint: 0
 --- !u!114 &5146548760465615749
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -359,3 +301,62 @@ MonoBehaviour:
   stretchSpeed: 4
   stretchDuration: 0.7
   useTriggerContact: 1
+--- !u!68 &2861804699065141300
+EdgeCollider2D:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4030561348664001745}
+  m_Enabled: 1
+  serializedVersion: 3
+  m_Density: 1
+  m_Material: {fileID: 0}
+  m_IncludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_ExcludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_LayerOverridePriority: 0
+  m_ForceSendLayers:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  m_ForceReceiveLayers:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  m_ContactCaptureLayers:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  m_CallbackLayers:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  m_IsTrigger: 1
+  m_UsedByEffector: 0
+  m_CompositeOperation: 0
+  m_CompositeOrder: 0
+  m_Offset: {x: 0, y: 0}
+  m_EdgeRadius: 0
+  m_Points:
+  - {x: -3.4082794, y: -4.7331257}
+  - {x: -2.9749823, y: -2.040165}
+  - {x: -2.7439249, y: 0.07763219}
+  - {x: -2.3756647, y: 2.9704382}
+  - {x: -2.1042995, y: 3.991315}
+  - {x: -1.8583474, y: 4.3728848}
+  - {x: -1.6360393, y: 4.4541144}
+  - {x: -0.6138588, y: 4.295047}
+  - {x: 0.5361625, y: 4.326343}
+  - {x: 1.1025634, y: 4.3930783}
+  - {x: 1.5560576, y: 4.494771}
+  - {x: 1.8010249, y: 4.454835}
+  - {x: 2.1130273, y: 4.1358614}
+  - {x: 2.3296244, y: 3.3169003}
+  - {x: 2.3946772, y: 2.4395416}
+  - {x: 2.7023766, y: -0.3296848}
+  - {x: 3.440158, y: -4.9245043}
+  - {x: -3.679926, y: -4.6240664}
+  m_AdjacentStartPoint: {x: 0, y: 0}
+  m_AdjacentEndPoint: {x: 0, y: 0}
+  m_UseAdjacentStartPoint: 0
+  m_UseAdjacentEndPoint: 0

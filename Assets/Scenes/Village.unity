@@ -1830,10 +1830,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 7361f7a69336c42c58a4d850b560b044, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Play
-  arcadeScenes:
-  - displayName: arcade
-    sceneName: arcade
+  playUiPrefab: {fileID: 938630157666805534, guid: 634c0074054354fd3b034dc8199b0bbb, type: 3}
+  panelPosition: {fileID: 0}
   openButton: {fileID: 388496305}
+  arcadeSceneName: arcade
 --- !u!1001 &393853953
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -2907,7 +2907,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 0}
   m_AnchorMax: {x: 1, y: 1}
-  m_AnchoredPosition: {x: -4.9999847, y: 11}
+  m_AnchoredPosition: {x: 0.000045776367, y: 6.5}
   m_SizeDelta: {x: 0, y: 0}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &611061419
@@ -2932,8 +2932,8 @@ MonoBehaviour:
       m_Calls: []
   m_text: Play
   m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
+  m_fontAsset: {fileID: 11400000, guid: c40384b6a3ade49c8b953c6095118a79, type: 2}
+  m_sharedMaterial: {fileID: 663780931118934376, guid: c40384b6a3ade49c8b953c6095118a79, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -2957,8 +2957,8 @@ MonoBehaviour:
   m_faceColor:
     serializedVersion: 2
     rgba: 4294967295
-  m_fontSize: 50
-  m_fontSizeBase: 50
+  m_fontSize: 45
+  m_fontSizeBase: 45
   m_fontWeight: 400
   m_enableAutoSizing: 0
   m_fontSizeMin: 18
@@ -16346,7 +16346,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 0}
   m_AnchorMax: {x: 1, y: 1}
-  m_AnchoredPosition: {x: -4.9999847, y: 11}
+  m_AnchoredPosition: {x: 0.000045776367, y: 4.699997}
   m_SizeDelta: {x: 0, y: 0}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &1436937393
@@ -16371,8 +16371,8 @@ MonoBehaviour:
       m_Calls: []
   m_text: Shop
   m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
+  m_fontAsset: {fileID: 11400000, guid: c40384b6a3ade49c8b953c6095118a79, type: 2}
+  m_sharedMaterial: {fileID: 663780931118934376, guid: c40384b6a3ade49c8b953c6095118a79, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -16396,8 +16396,8 @@ MonoBehaviour:
   m_faceColor:
     serializedVersion: 2
     rgba: 4294967295
-  m_fontSize: 50
-  m_fontSizeBase: 50
+  m_fontSize: 45
+  m_fontSizeBase: 45
   m_fontWeight: 400
   m_enableAutoSizing: 0
   m_fontSizeMin: 18
@@ -16598,8 +16598,8 @@ MonoBehaviour:
       m_Calls: []
   m_text: New Text
   m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
+  m_fontAsset: {fileID: 11400000, guid: 9cb730e6932c4435db8a7c2ec4935067, type: 2}
+  m_sharedMaterial: {fileID: 8026431169753121741, guid: 9cb730e6932c4435db8a7c2ec4935067, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -16823,6 +16823,8 @@ MonoBehaviour:
   turretSectionUI: {fileID: 4239333066908214557, guid: ce6a0417f217a4e2fa95a2e367e3f6ac, type: 3}
   oilSectionUI: {fileID: 8965229354685141212, guid: 55f72fff188c749798ad96a88c2a1d59, type: 3}
   openButton: {fileID: 1502700374}
+  shopUiPrefab: {fileID: 2232577811440524378, guid: 00288c2336ed04d729c90397d3c1cc2b, type: 3}
+  panelPosition: {fileID: 0}
 --- !u!114 &1502700374
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -18355,8 +18357,8 @@ MonoBehaviour:
       m_Calls: []
   m_text: New Text
   m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
+  m_fontAsset: {fileID: 11400000, guid: 9cb730e6932c4435db8a7c2ec4935067, type: 2}
+  m_sharedMaterial: {fileID: 8026431169753121741, guid: 9cb730e6932c4435db8a7c2ec4935067, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -19563,7 +19565,7 @@ RectTransform:
   m_AnchorMin: {x: 0.5, y: 1}
   m_AnchorMax: {x: 0.5, y: 1}
   m_AnchoredPosition: {x: 213, y: -35.9}
-  m_SizeDelta: {x: 72.62, y: 32.93}
+  m_SizeDelta: {x: 78, y: 32.93}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!222 &9100000012
 CanvasRenderer:
@@ -19595,8 +19597,8 @@ MonoBehaviour:
       m_Calls: []
   m_text: Lv. 1
   m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
+  m_fontAsset: {fileID: 11400000, guid: c40384b6a3ade49c8b953c6095118a79, type: 2}
+  m_sharedMaterial: {fileID: 663780931118934376, guid: c40384b6a3ade49c8b953c6095118a79, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -19620,12 +19622,12 @@ MonoBehaviour:
   m_faceColor:
     serializedVersion: 2
     rgba: 4294967295
-  m_fontSize: 30
+  m_fontSize: 27.95
   m_fontSizeBase: 30
   m_fontWeight: 400
-  m_enableAutoSizing: 0
+  m_enableAutoSizing: 1
   m_fontSizeMin: 18
-  m_fontSizeMax: 72
+  m_fontSizeMax: 28
   m_fontStyle: 1
   m_HorizontalAlignment: 2
   m_VerticalAlignment: 256
@@ -19637,7 +19639,7 @@ MonoBehaviour:
   m_lineSpacingMax: 0
   m_paragraphSpacing: 0
   m_charWidthMaxAdj: 0
-  m_TextWrappingMode: 1
+  m_TextWrappingMode: 0
   m_wordWrappingRatios: 0.4
   m_overflowMode: 0
   m_linkedTextComponent: {fileID: 0}
@@ -19732,8 +19734,8 @@ MonoBehaviour:
       m_Calls: []
   m_text: 0 / 100
   m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
+  m_fontAsset: {fileID: 11400000, guid: c40384b6a3ade49c8b953c6095118a79, type: 2}
+  m_sharedMaterial: {fileID: 663780931118934376, guid: c40384b6a3ade49c8b953c6095118a79, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []

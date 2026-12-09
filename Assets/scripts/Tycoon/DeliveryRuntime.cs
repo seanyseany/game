@@ -16,6 +16,7 @@ namespace Tycoon
         private Action<Vector2> move;
         private Action<Vector2, bool> finish;
         private UnityEngine.Object dragOwner;
+        private DeliveryPointer pressTarget;
         private int releasedFrame = -1;
         private float missingPointerSince = -1f;
         public static DeliveryRuntime Current => instance;
@@ -124,12 +125,17 @@ namespace Tycoon
             }
             if (!present)
             {
+                if (pressTarget != null)
+                    pressTarget.EndPressScale();
+
                 // Keep the original pointer and preview through a brief input gap.
                 // Do not treat another finger or a synthetic mouse event as its release.
                 if (missingPointerSince < 0f) missingPointerSince = now;
                 if (now - missingPointerSince >= MissingPointerGraceSeconds) End(true);
                 return;
             }
+            if (missingPointerSince >= 0f && pressTarget != null && pressTarget.isActiveAndEnabled)
+                pressTarget.BeginPressScale();
             missingPointerSince = -1f;
             lastPosition = position;
             move?.Invoke(lastPosition);
@@ -149,13 +155,18 @@ namespace Tycoon
                 missingPointerSince = -1f;
                 VillagePointerCapture.Acquire(this);
             }
-            DeliveryWindows.NotifyUiPressed(ui != null ? ui : target != null ? target.gameObject : null);
-            if (target == null) return;
+            DeliveryWindows.NotifyPointerPressed(ui != null ? ui : target != null ? target.gameObject : null, position);
+            if (target == null || !target.isActiveAndEnabled) return;
+            pressTarget = target;
+            target.BeginPressScale();
             target.Press(position, finger);
         }
 
         private void End(bool cancelled)
         {
+            if (pressTarget != null)
+                pressTarget.EndPressScale();
+            pressTarget = null;
             Action<Vector2, bool> callback = finish;
             finish = null;
             move = null;

@@ -254,11 +254,11 @@ public class Hitbox : MonoBehaviour
         int t = (GameData.Instance != null) ? GameData.Instance.selectedPlayerType : 2;
         switch (t)
         {
-            case 1: return 2.1f;
+            case 1: return 3.4f;
             case 2: return 4.9f;
             case 3: return 1.53f;
             case 4: return 5.5f;
-            case 5: return 3.5f;
+            case 5: return 5f;
             default: return 1f;
         }
     }

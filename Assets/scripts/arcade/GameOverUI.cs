@@ -10,6 +10,8 @@ public class GameOverUI : MonoBehaviour
     private const string DefaultQuitScenePath = "Assets/Scenes/Village";
 
     [Header("UI")]
+    [SerializeField] private ArcadeGameOverPanel panelPrefab;
+    [SerializeField] private Camera gameplayCamera;
     public GameObject panel;
     [Tooltip("Canvas 아래에 있는 GameplayHUD 오브젝트")]
     public GameObject gameplayHud;
@@ -17,9 +19,12 @@ public class GameOverUI : MonoBehaviour
     public Button retryButton;
     public Button quitButton;
     [SerializeField] private Button adButton;
+    private ArcadeGameOverPanel activePanel;
     private Coroutine continueAdRoutine;
 
-    internal bool SupportsAdContinue => isActiveAndEnabled && panel != null && adButton != null;
+    internal bool SupportsAdContinue => isActiveAndEnabled && (panelPrefab != null
+        ? panelPrefab.HasContinueButton
+        : panel != null && adButton != null);
 
     [Header("Score Texts")]
     public TMP_Text cleanScoreText;   // ENERGY
@@ -35,8 +40,12 @@ public class GameOverUI : MonoBehaviour
     void Awake()
     {
         SetGameOverVisible(false);
-        retryButton.onClick.AddListener(OnRetry);
-        quitButton.onClick.AddListener(OnQuit);
+        if (panelPrefab != null)
+            return;
+        if (retryButton != null)
+            retryButton.onClick.AddListener(OnRetry);
+        if (quitButton != null)
+            quitButton.onClick.AddListener(OnQuit);
         if (adButton != null)
             adButton.onClick.AddListener(OnAd);
     }
@@ -57,6 +66,8 @@ public class GameOverUI : MonoBehaviour
             gameplayBestScoreDisplay.SetScore(bestScore);
         if (gameOverBestScoreText != null)
             gameOverBestScoreText.text = $"{bestScore}";
+        if (activePanel != null)
+            activePanel.SetBestScore(bestScore);
     }
 
     private void SetGameOverVisible(bool visible)
@@ -64,7 +75,9 @@ public class GameOverUI : MonoBehaviour
         if (!visible)
             CancelContinueAd();
         if (panel != null)
-            panel.SetActive(visible);
+            panel.SetActive(visible && panelPrefab == null);
+        if (activePanel != null)
+            activePanel.gameObject.SetActive(visible);
         if (gameplayHud != null)
             gameplayHud.SetActive(!visible);
     }
@@ -72,15 +85,30 @@ public class GameOverUI : MonoBehaviour
     public void Show()
     {
         GameData data = GameData.Instance;
-        SetGameOverVisible(true);
-        RefreshAdButton(data);
-        RefreshBestScore(data.GetBestScore());
+        if (data == null)
+            return;
 
-        if (gameOverText != null)
-            gameOverText.text = "GAME OVER";
+        if (panelPrefab != null && activePanel == null)
+        {
+            activePanel = Instantiate(panelPrefab);
+            Camera camera = gameplayCamera != null ? gameplayCamera : Camera.main;
+            activePanel.Bind(camera, OnRetry, OnQuit, OnAd);
+        }
 
         int clean = data.GetCleanScore();
         int o2 = data.GetO2Score();
+        int bestScore = data.GetBestScore();
+        SetGameOverVisible(true);
+        RefreshAdButton(data);
+        RefreshBestScore(bestScore);
+
+        if (activePanel != null)
+        {
+            activePanel.ShowResult(clean, o2, data.GetRunScore(), bestScore);
+            return;
+        }
+        if (gameOverText != null)
+            gameOverText.text = "GAME OVER";
 
         if (cleanScoreText != null)
             cleanScoreText.text = clean.ToString();
@@ -92,12 +120,18 @@ public class GameOverUI : MonoBehaviour
 
     private void RefreshAdButton(GameData data)
     {
+        bool canContinue = data != null && data.CanContinueWithAd;
+        bool interactable = canContinue && continueAdRoutine == null;
+        if (activePanel != null)
+        {
+            activePanel.SetContinueState(canContinue, interactable);
+            return;
+        }
         if (adButton == null)
             return;
 
-        bool canContinue = data != null && data.CanContinueWithAd;
         adButton.gameObject.SetActive(canContinue);
-        adButton.interactable = canContinue && continueAdRoutine == null;
+        adButton.interactable = interactable;
     }
 
     private void OnAd()
@@ -106,13 +140,13 @@ public class GameOverUI : MonoBehaviour
         if (continueAdRoutine != null || data == null || !data.CanContinueWithAd)
             return;
 
-        adButton.interactable = false;
         continueAdRoutine = StartCoroutine(CoShowContinueAd(data));
+        RefreshAdButton(data);
     }
 
     private IEnumerator CoShowContinueAd(GameData data)
     {
-        // Replace this mock completion with the rewarded-ad completion callback.
+        // Complete the mock silently. A rewarded ad can replace this wait later.
         yield return new WaitForSecondsRealtime(0.35f);
 
         continueAdRoutine = null;
@@ -130,7 +164,18 @@ public class GameOverUI : MonoBehaviour
         continueAdRoutine = null;
     }
 
-    private void OnDisable() => CancelContinueAd();
+    private void OnDisable()
+    {
+        CancelContinueAd();
+        if (activePanel != null)
+            activePanel.gameObject.SetActive(false);
+    }
+
+    private void OnDestroy()
+    {
+        if (activePanel != null)
+            Destroy(activePanel.gameObject);
+    }
 
     void OnRetry()
     {
