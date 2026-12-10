@@ -62,7 +62,7 @@ public sealed class TycoonPointerPlayTests
             Assert.AreEqual(75f, partial.CurrentSalary, "A partially filled gauge must not refill automatically");
             Assert.IsFalse(empty.IsWorking);
             Assert.IsTrue(empty.TryReceiveDelivery());
-            Assert.That(empty.CurrentSalary, Is.EqualTo(100f).Within(0.0001f));
+            Assert.That(empty.CurrentSalary, Is.EqualTo(150f).Within(0.0001f));
             Assert.IsTrue(empty.IsWorking);
         };
     }
@@ -170,7 +170,7 @@ public sealed class TycoonPointerPlayTests
         AssertReceiptSessionContents(store, 0, false);
         Building target = BeginFirstSavedDelivery(inventory);
         Call(target.GetComponentInChildren<DeliveryArrival>(), "Advance", 0.25f);
-        Assert.That(target.CurrentSalary, Is.EqualTo(50f).Within(0.0001f), "A level-one delivery fills one sixth of the 300-stock gauge.");
+        Assert.That(target.CurrentSalary, Is.EqualTo(100f).Within(0.0001f), "A level-one delivery fills one third of the 300-stock gauge.");
         Assert.AreEqual(1, ReadSavedBoxCount(), "A completed delivery must also be removed from the save file");
         Set(VillageManagement.Instance, "loaded", false);
         VillageManagement.Instance.Load();
@@ -388,7 +388,7 @@ public sealed class TycoonPointerPlayTests
             else
             {
                 Assert.AreEqual(1, deliveries, "Placement completes delivery; later visual frames must not credit it again.");
-                Assert.That(target.CurrentSalary, Is.EqualTo(50f).Within(0.0001f), "A level-one delivery fills one sixth of the 300-stock gauge.");
+                Assert.That(target.CurrentSalary, Is.EqualTo(100f).Within(0.0001f), "A level-one delivery fills one third of the 300-stock gauge.");
                 if (phase == 4) Assert.IsTrue(arrival == null);
             }
             Assert.IsFalse(inventory.gameObject.activeSelf, "Arrival continues after BoxIn closes");

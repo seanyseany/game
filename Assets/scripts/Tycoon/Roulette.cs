@@ -1,0 +1,695 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using TMPro;
+using UnityEngine;
+
+namespace Tycoon
+{
+    [DisallowMultipleComponent]
+    [AddComponentMenu("Tycoon/Roulette")]
+    public sealed class Roulette : MonoBehaviour
+    {
+        [Serializable]
+        private sealed class Block
+        {
+            public BoxCollider2D surface;
+            public Transform itemPosition;
+            public BoxCollider2D downButton;
+            public Transform pricePosition;
+
+            [NonSerialized] public Vector3 restScale;
+            [NonSerialized] public GameObject item;
+            [NonSerialized] public GameObject view;
+            [NonSerialized] public int pairAttempts;
+        }
+
+        [Serializable]
+        private sealed class BuildingItem
+        {
+            public GameObject prefab;
+            [Tooltip("이 아이템을 생산하는 빌딩과 Box 배달 정보를 가진 기존 Resources 프리팹")]
+            public Resources resource;
+        }
+
+        [Serializable]
+        private sealed class CurrencyItem
+        {
+            public GameObject prefab;
+            public bool oxygen;
+            [Min(0)] public int reward;
+        }
+
+        private sealed class Card
+        {
+            public GameObject view;
+            public BoxCollider2D collider;
+            public GameObject item;
+        }
+
+        private const int RegularSlots = 7;
+        private const int BlockCount = 3;
+        private const int AllBlocks = (1 << BlockCount) - 1;
+        private const int PairSpinLimit = 4;
+        private const float RevealPulseSeconds = 0.16f;
+
+        [Header("가격 · 확률")]
+        [SerializeField, Min(0)] private int handleEnergyPrice = 3;
+        [SerializeField, Min(0)] private int downEnergyPrice = 1;
+        [SerializeField, Range(0f, 100f)] private float jokerPercent = 5f;
+        [SerializeField, Min(0f)] private float spinSeconds = 1.5f;
+
+        [Header("아이템")]
+        [SerializeField] private BuildingItem[] buildingItems = new BuildingItem[7];
+        [SerializeField] private CurrencyItem[] currencyItems = new CurrencyItem[5];
+        [SerializeField] private GameObject jokerPrefab;
+
+        [Header("룰렛")]
+        [SerializeField] private BoxCollider2D handle;
+        [SerializeField] private Transform handlePricePosition;
+        [SerializeField] private Block[] blocks = new Block[BlockCount];
+        [SerializeField] private Sprite[] priceDigits;
+        [SerializeField, Min(0.01f)] private float priceDigitScale = 0.65f;
+
+        [Header("카드")]
+        [SerializeField] private GameObject itemCardPrefab;
+        [SerializeField] private BoxCollider2D itemCardSlot;
+        [SerializeField] private Transform[] itemCardPositions = new Transform[2];
+
+        [Header("포장")]
+        [SerializeField] private GameObject boxPrefab;
+        [SerializeField] private Transform boxPosition;
+        [SerializeField] private Transform boxBackground;
+        [SerializeField] private Transform boxBackgroundStart;
+        [SerializeField] private Transform boxBackgroundEnd;
+
+        [Header("조합 안내")]
+        [SerializeField] private Transform pairHint;
+        [SerializeField] private Transform pairHintStart;
+        [SerializeField] private Transform pairHintEnd;
+
+        private readonly List<GameObject> regularPool = new List<GameObject>(RegularSlots);
+        private readonly List<GameObject> availableCurrencies = new List<GameObject>(5);
+        private readonly List<Card> storedCards = new List<Card>(2);
+        private readonly GameObject[] pendingItems = new GameObject[BlockCount];
+        private BoxIn inventory;
+        private GameObject box;
+        private DeliveryPointer boxPointer;
+        private Vector3 boxScale;
+        private Coroutine backgroundMotion;
+        private Coroutine pairHintMotion;
+        private TMP_Text pairHintLabel;
+        private bool pairHintVisible;
+        private Card draggedCard;
+        private bool ready;
+        private int spinningBlocks;
+        private bool boxRaised;
+        private bool packing;
+
+        private bool Busy => spinningBlocks != 0 || packing || draggedCard != null;
+        private bool CanPack => isActiveAndEnabled && boxRaised && backgroundMotion == null && !Busy;
+
+        private void Awake()
+        {
+            ready = handle != null && itemCardPrefab != null && itemCardPrefab.GetComponent<BoxCollider2D>() != null &&
+                FindCardItemPosition(itemCardPrefab.transform) != null && itemCardSlot != null &&
+                itemCardPositions.Length == 2 && Array.TrueForAll(itemCardPositions, position => position != null) &&
+                boxPrefab != null && boxPosition != null && boxBackground != null && boxBackgroundStart != null &&
+                boxBackgroundEnd != null && blocks.Length == BlockCount &&
+                Array.TrueForAll(blocks, block => block?.surface != null && block.itemPosition != null && block.downButton != null);
+            if (!ready)
+            {
+                Debug.LogError("Roulette: 룰렛의 블록 3개, 카드 슬롯과 배치 위치, 박스 위치를 연결하세요.", this);
+                return;
+            }
+
+            DeliveryView.BindScaledRelease(handle, this, () => TrySpin(-1));
+            CreatePrice(handlePricePosition, handleEnergyPrice);
+            for (int i = 0; i < blocks.Length; i++)
+            {
+                int index = i;
+                Block block = blocks[index];
+                block.restScale = block.surface.transform.localScale;
+                DeliveryPointer.Bind(block.surface.gameObject, (screen, finger) => TakeFromBlock(index, screen, finger));
+                DeliveryView.BindScaledRelease(block.downButton, this, () => TrySpin(index));
+                CreatePrice(block.pricePosition, downEnergyPrice);
+                UseUnscaledAnimation(block.surface.gameObject);
+            }
+            UseUnscaledAnimation(handle.gameObject);
+            ResetBackground();
+            if (pairHint != null) pairHintLabel = pairHint.GetComponentInChildren<TMP_Text>(true);
+            ResetPairHint();
+            box = CreateBox();
+            boxScale = box.transform.localScale;
+        }
+
+        internal void Show(GameObject opener)
+        {
+            DeliveryWindows.Register(gameObject, Close, GetComponent<BoxCollider2D>(), opener);
+            DeliveryWindows.Open(gameObject);
+            if (!ready) return;
+            DeliveryView.Trigger(handle.gameObject, "steady");
+            foreach (Block block in blocks) DeliveryView.Trigger(block.surface.gameObject, "steady");
+            DeliveryView.Trigger(box, "box-open");
+            CheckMatch();
+        }
+
+        internal void Close() => gameObject.SetActive(false);
+
+        private void OnDisable()
+        {
+            if (!ready) return;
+            DeliveryRuntime.Current?.CancelDrag(this);
+            StopAllCoroutines();
+            backgroundMotion = null;
+            ResetPairHint();
+            boxRaised = false;
+            if (boxPointer != null) boxPointer.enabled = false;
+
+            // A paid spin remains settled if its window closes during the animation.
+            RevealPending(AllBlocks);
+            SetBlockScales(AllBlocks, 1f);
+            spinningBlocks = 0;
+            packing = false;
+            if (box != null)
+            {
+                DeliveryMotion.Reset(box.transform);
+                box.transform.localScale = boxScale;
+                box.SetActive(true);
+            }
+            ResetBackground();
+        }
+
+        private bool TrySpin(int blockIndex)
+        {
+            bool useHandle = blockIndex < 0;
+            int selection = useHandle ? AllBlocks : 1 << blockIndex;
+            if (!ready || packing || draggedCard != null || (spinningBlocks & selection) != 0)
+                return false;
+            if (boxRaised && backgroundMotion != null) return false;
+
+            if (ResolveInventory()?.IsFull == true)
+            {
+                DeliveryMotion.ShakeInsufficientEnergy(handle.transform);
+                return false;
+            }
+            if (!useHandle && Array.TrueForAll(blocks, block => block.item == null))
+                return false;
+            if (!BuildPool()) return false;
+
+            VillageManagement village = VillageManagement.Instance;
+            int cost = useHandle ? handleEnergyPrice : downEnergyPrice;
+            if (cost > 0 && (village == null || !village.TrySpendEnergy(cost))) return false;
+
+            spinningBlocks |= selection;
+            SetBoxRaised(false);
+            for (int i = 0; i < blocks.Length; i++)
+            {
+                if ((selection & (1 << i)) == 0) continue;
+                Block block = blocks[i];
+                block.pairAttempts = !useHandle && GetPairItem(i) != null ? block.pairAttempts + 1 : 0;
+                pendingItems[i] = DrawItem(UnityEngine.Random.value, UnityEngine.Random.Range(0, RegularSlots));
+            }
+            RefreshPairHint();
+            StartCoroutine(Spin(selection, useHandle));
+            return true;
+        }
+
+        private bool BuildPool()
+        {
+            regularPool.Clear();
+            foreach (BuildingItem item in buildingItems)
+            {
+                if (item?.prefab != null && item.resource != null && !regularPool.Contains(item.prefab) &&
+                    DeliveryView.HasReadyBuilding(item.resource.BuildingPrefab))
+                    regularPool.Add(item.prefab);
+            }
+
+            int buildingCount = regularPool.Count;
+            if (regularPool.Count > RegularSlots)
+                regularPool.RemoveRange(RegularSlots, regularPool.Count - RegularSlots);
+            if (buildingCount > 0 && buildingCount < RegularSlots)
+            {
+                int first = UnityEngine.Random.Range(0, buildingCount);
+                regularPool.Add(regularPool[first]);
+                if (regularPool.Count < RegularSlots)
+                {
+                    // Share the two extra slots between distinct types whenever possible.
+                    int second = buildingCount == 1 ? first : (first + UnityEngine.Random.Range(1, buildingCount)) % buildingCount;
+                    regularPool.Add(regularPool[second]);
+                }
+            }
+
+            availableCurrencies.Clear();
+            foreach (CurrencyItem item in currencyItems)
+                if (item?.prefab != null && !availableCurrencies.Contains(item.prefab)) availableCurrencies.Add(item.prefab);
+            if (regularPool.Count < RegularSlots && availableCurrencies.Count == 0) return false;
+            while (regularPool.Count < RegularSlots)
+                regularPool.Add(availableCurrencies[UnityEngine.Random.Range(0, availableCurrencies.Count)]);
+            return jokerPrefab != null;
+        }
+
+        private GameObject DrawItem(float roll, int slot)
+        {
+            return (jokerPercent >= 100f || roll * 100f < jokerPercent) ? jokerPrefab : regularPool[slot];
+        }
+
+        private GameObject GetPairItem(int rollingIndex)
+        {
+            int firstIndex = (rollingIndex + 1) % BlockCount;
+            int secondIndex = (rollingIndex + 2) % BlockCount;
+            if (pendingItems[firstIndex] != null || pendingItems[secondIndex] != null) return null;
+            GameObject first = blocks[firstIndex].item;
+            GameObject second = blocks[secondIndex].item;
+            if (first == null || second == null) return null;
+            if (first == jokerPrefab) return second;
+            return second == jokerPrefab || first == second ? first : null;
+        }
+
+        private IEnumerator Spin(int selection, bool handleMoving)
+        {
+            while (backgroundMotion != null) yield return null;
+            if (handleMoving) DeliveryView.Trigger(handle.gameObject, "move");
+            for (int i = 0; i < blocks.Length; i++)
+            {
+                if ((selection & (1 << i)) == 0) continue;
+                Block block = blocks[i];
+                SetBlock(block, null);
+                DeliveryView.Trigger(block.surface.gameObject, "move");
+            }
+
+            float started = Time.unscaledTime;
+            while (Time.unscaledTime - started < spinSeconds)
+            {
+                if (handleMoving && Time.unscaledTime - started >= 0.384f)
+                {
+                    DeliveryView.Trigger(handle.gameObject, "steady");
+                    handleMoving = false;
+                }
+                yield return null;
+            }
+            if (handleMoving) DeliveryView.Trigger(handle.gameObject, "steady");
+
+            RevealPending(selection);
+            for (int i = 0; i < blocks.Length; i++)
+                if ((selection & (1 << i)) != 0)
+                    DeliveryView.Trigger(blocks[i].surface.gameObject, "steady");
+
+            for (float elapsed = 0f; elapsed < RevealPulseSeconds; elapsed += Time.unscaledDeltaTime)
+            {
+                SetBlockScales(selection, Mathf.Lerp(1.05f, 1f, elapsed / RevealPulseSeconds));
+                yield return null;
+            }
+            SetBlockScales(selection, 1f);
+            spinningBlocks &= ~selection;
+            CheckMatch();
+        }
+
+        private void RevealPending(int selection)
+        {
+            for (int i = 0; i < blocks.Length; i++)
+            {
+                if ((selection & (1 << i)) == 0 || pendingItems[i] == null) continue;
+                Block block = blocks[i];
+                GameObject result = pendingItems[i];
+                if (block.pairAttempts > 0)
+                {
+                    GameObject pair = GetPairItem(i);
+                    if (pair != null && block.pairAttempts >= PairSpinLimit) result = pair;
+                    if (result == pair) block.pairAttempts = 0;
+                }
+                SetBlock(block, result);
+                pendingItems[i] = null;
+            }
+            RefreshPairHint();
+        }
+
+        private void SetBlockScales(int selection, float factor)
+        {
+            for (int i = 0; i < blocks.Length; i++)
+                if ((selection & (1 << i)) != 0)
+                    blocks[i].surface.transform.localScale = ScaleXY(blocks[i].restScale, factor);
+        }
+
+        private void SetBlock(Block block, GameObject item)
+        {
+            if (block.item != item)
+                foreach (Block other in blocks)
+                    if (other != block) other.pairAttempts = 0;
+
+            DeliveryView.Remove(block.view);
+            block.item = item;
+            block.view = SpawnItem(item, block.itemPosition);
+        }
+
+        private GameObject SpawnItem(GameObject prefab, Transform anchor)
+        {
+            GameObject view = DeliveryView.Spawn(prefab, anchor);
+            if (view == null) return null;
+            // An item is display art here, even if its asset contains optional physics.
+            foreach (Collider2D collider in view.GetComponentsInChildren<Collider2D>()) collider.enabled = false;
+            foreach (Collider collider in view.GetComponentsInChildren<Collider>()) collider.enabled = false;
+
+            CurrencyItem currency = Array.Find(currencyItems, item => item?.prefab == prefab);
+            if (currency != null && currency.reward > 0)
+            {
+                SpriteNumberLabel number = CreatePrice(view.transform, currency.reward);
+                number.transform.localPosition = new Vector3(0f, -0.48f, 0f);
+            }
+            return view;
+        }
+
+        private void TakeFromBlock(int index, Vector2 screen, int finger)
+        {
+            Block block = blocks[index];
+            if (draggedCard != null || pendingItems[index] != null || block.item == null || !Contains(block.surface, screen)) return;
+
+            GameObject view = DeliveryView.Spawn(itemCardPrefab, transform);
+            Transform position = FindCardItemPosition(view.transform);
+            Card card = new Card { view = view, collider = view.GetComponent<BoxCollider2D>(), item = block.item };
+            SpawnItem(card.item, position);
+            DeliveryPointer.Bind(view, (point, id) => TakeFromSlot(card, point, id));
+
+            block.view.SetActive(false);
+            if (!BeginCardDrag(card, screen, finger, (_, cancelled) =>
+            {
+                if (!cancelled && storedCards.Count < itemCardPositions.Length && Overlaps(card.collider, itemCardSlot))
+                {
+                    SetBlock(block, null);
+                    storedCards.Add(card);
+                    PlaceStoredCards();
+                }
+                else
+                {
+                    DeliveryView.Remove(card.view);
+                    block.view.SetActive(true);
+                }
+            }))
+            {
+                DeliveryView.Remove(card.view);
+                block.view.SetActive(true);
+            }
+        }
+
+        private void TakeFromSlot(Card card, Vector2 screen, int finger)
+        {
+            if (draggedCard != null || !storedCards.Contains(card) || !Contains(card.collider, screen)) return;
+            BeginCardDrag(card, screen, finger, (release, cancelled) =>
+            {
+                Block target = cancelled ? null : FindDropBlock(card, release);
+                if (target != null)
+                {
+                    SetBlock(target, card.item);
+                    storedCards.Remove(card);
+                    DeliveryView.Remove(card.view);
+                }
+                PlaceStoredCards();
+            });
+        }
+
+        private bool BeginCardDrag(Card card, Vector2 screen, int finger, Action<Vector2, bool> finish)
+        {
+            Transform view = card.view.transform;
+            Vector3 scale = view.localScale;
+            SpriteRenderer[] renderers = view.GetComponentsInChildren<SpriteRenderer>();
+            const int dragSortingOffset = 2000;
+            bool captured = DeliveryRuntime.Ensure().BeginDrag(this, screen, finger, point => DeliveryView.MoveToScreen(view, point),
+                (release, cancelled) =>
+                {
+                    draggedCard = null;
+                    view.localScale = scale;
+                    foreach (SpriteRenderer renderer in renderers) renderer.sortingOrder -= dragSortingOffset;
+                    if (!cancelled) DeliveryView.MoveToScreen(view, release);
+                    finish(release, cancelled);
+                    CheckMatch();
+                });
+            if (!captured) return false;
+            draggedCard = card;
+            view.localScale = ScaleXY(scale, 1.1f);
+            foreach (SpriteRenderer renderer in renderers) renderer.sortingOrder += dragSortingOffset;
+            return true;
+        }
+
+        private void PlaceStoredCards()
+        {
+            for (int i = 0; i < storedCards.Count; i++)
+            {
+                Transform view = storedCards[i].view.transform;
+                view.position = itemCardPositions[i].position;
+                view.rotation = itemCardPositions[i].rotation;
+            }
+        }
+
+        private Block FindDropBlock(Card card, Vector2 screen)
+        {
+            int target = -1;
+            float distance = float.PositiveInfinity;
+            for (int i = 0; i < blocks.Length; i++)
+            {
+                Block block = blocks[i];
+                if (!Overlaps(card.collider, block.surface)) continue;
+                if (Contains(block.surface, screen)) return pendingItems[i] == null ? block : null;
+                float candidate = (card.view.transform.position - block.surface.transform.position).sqrMagnitude;
+                if (candidate >= distance) continue;
+                target = i;
+                distance = candidate;
+            }
+            return target >= 0 && pendingItems[target] == null ? blocks[target] : null;
+        }
+
+        private void CheckMatch()
+        {
+            if (!isActiveAndEnabled) return;
+            if (!Busy) SetBoxRaised(GetMatch() != null);
+            RefreshPairHint();
+        }
+
+        private void TryPack()
+        {
+            if (!CanPack) return;
+            GameObject item = GetMatch();
+            if (item == null) return;
+
+            packing = true;
+            BuildingItem building = Array.Find(buildingItems, entry => entry?.prefab == item);
+            if (building?.resource != null && !TryStoreBox(building.resource))
+            {
+                packing = false;
+                if (inventory != null && inventory.IsFull) DeliveryMotion.ShakeInsufficientEnergy(handle.transform);
+                else DeliveryMotion.ShakeBlockedPack(box.transform);
+                return;
+            }
+
+            boxPointer.enabled = false;
+            CurrencyItem currency = Array.Find(currencyItems, entry => entry?.prefab == item);
+            VillageManagement village = VillageManagement.Instance;
+            if (currency != null && village != null && currency.reward > 0)
+            {
+                if (currency.oxygen) village.AddOxygen(currency.reward);
+                else village.AddEnergy(currency.reward);
+            }
+
+            foreach (Block block in blocks) SetBlock(block, null);
+            RefreshPairHint();
+            StartCoroutine(Pack());
+        }
+
+        private GameObject GetMatch()
+        {
+            GameObject matchingItem = null;
+            foreach (Block block in blocks)
+            {
+                GameObject item = block.item;
+                if (item == null) return null;
+                if (item == jokerPrefab) continue;
+                if (matchingItem != null && item != matchingItem) return null;
+                matchingItem = item;
+            }
+            return matchingItem != null ? matchingItem : jokerPrefab;
+        }
+
+        private BoxIn ResolveInventory()
+        {
+            if (inventory == null)
+            {
+                foreach (Box button in FindObjectsByType<Box>(FindObjectsSortMode.None))
+                {
+                    inventory = button.EnsurePanel();
+                    if (inventory != null) break;
+                }
+            }
+            return inventory;
+        }
+
+        private bool TryStoreBox(Resources resource)
+        {
+            BoxIn destinationInventory = ResolveInventory();
+            Building destination = resource.BuildingPrefab;
+            if (destination == null || destinationInventory == null || !destinationInventory.TryReserve(out object token))
+                return false;
+            ReceiptData receipt = new ReceiptData(new[] { new ReceiptData.Line
+            {
+                resourceId = resource.ResourceId,
+                buildingId = destination.BuildingId,
+                quantity = BlockCount,
+                receiptPhotoPrefab = resource.ReceiptPhotoPrefab
+            }});
+            if (destinationInventory.CommitReservation(token, receipt)) return true;
+            destinationInventory.ReleaseReservation(token);
+            return false;
+        }
+
+        private IEnumerator Pack()
+        {
+            DeliveryMotion.Reset(box.transform);
+            DeliveryView.Trigger(box, "pack");
+            yield return new WaitForSecondsRealtime(0.24f);
+            const float shrinkSeconds = 0.22f;
+            for (float elapsed = 0f; elapsed < shrinkSeconds; elapsed += Time.unscaledDeltaTime)
+            {
+                box.transform.localScale = boxScale * (1f - elapsed / shrinkSeconds);
+                yield return null;
+            }
+
+            box.SetActive(false);
+            yield return null;
+            DeliveryView.Remove(box);
+            box = CreateBox();
+            DeliveryView.Trigger(box, "box-open");
+            yield return new WaitForSecondsRealtime(0.35f);
+            yield return MoveToMarker(boxBackground, boxBackgroundStart);
+            boxRaised = false;
+            packing = false;
+            CheckMatch();
+        }
+
+        private GameObject CreateBox()
+        {
+            GameObject view = DeliveryView.Spawn(boxPrefab, boxPosition);
+            UseUnscaledAnimation(view);
+            DeliveryPointer.Bind(view, (screen, finger) =>
+            {
+                if (!CanPack) return;
+                DeliveryRuntime.Ensure().BeginDrag(this, screen, finger, null, (release, cancelled) =>
+                {
+                    if (!cancelled && view == box && DeliveryView.Contains(view, release)) TryPack();
+                });
+            });
+            boxPointer = view.GetComponent<DeliveryPointer>();
+            boxPointer.enabled = false;
+            return view;
+        }
+
+        private void SetBoxRaised(bool raised)
+        {
+            if (boxRaised == raised) return;
+            boxRaised = raised;
+            boxPointer.enabled = false;
+            if (backgroundMotion != null) StopCoroutine(backgroundMotion);
+            backgroundMotion = StartCoroutine(AnimateBackground(raised ? boxBackgroundEnd : boxBackgroundStart));
+        }
+
+        private IEnumerator AnimateBackground(Transform destination)
+        {
+            yield return MoveToMarker(boxBackground, destination);
+            backgroundMotion = null;
+            boxPointer.enabled = boxRaised;
+            RefreshPairHint();
+        }
+
+        private void RefreshPairHint()
+        {
+            if (!isActiveAndEnabled || pairHint == null || pairHintStart == null || pairHintEnd == null) return;
+            bool boxVisible = boxRaised || backgroundMotion != null || packing;
+            bool show = false;
+            if (!boxVisible)
+                for (int i = 0; i < blocks.Length && !show; i++)
+                    show = GetPairItem(i) != null;
+            if (pairHintLabel != null && (show || boxVisible))
+                pairHintLabel.gameObject.SetActive(show);
+            if (pairHintVisible == show) return;
+
+            pairHintVisible = show;
+            if (pairHintMotion != null) StopCoroutine(pairHintMotion);
+            if (show) pairHint.gameObject.SetActive(true);
+            pairHintMotion = StartCoroutine(AnimatePairHint(show));
+        }
+
+        private IEnumerator AnimatePairHint(bool show)
+        {
+            yield return MoveToMarker(pairHint, show ? pairHintEnd : pairHintStart);
+            if (!show) pairHint.gameObject.SetActive(false);
+            pairHintMotion = null;
+        }
+
+        private void ResetPairHint()
+        {
+            pairHintMotion = null;
+            pairHintVisible = false;
+            if (pairHint == null) return;
+            if (pairHintStart != null) pairHint.position = pairHintStart.position;
+            pairHint.gameObject.SetActive(false);
+        }
+
+        private static IEnumerator MoveToMarker(Transform moving, Transform destination)
+        {
+            const float seconds = 0.3f;
+            Transform parent = moving.parent;
+            Vector3 start = moving.localPosition;
+            for (float elapsed = 0f; elapsed < seconds; elapsed += Time.unscaledDeltaTime)
+            {
+                Vector3 end = parent != null ? parent.InverseTransformPoint(destination.position) : destination.position;
+                moving.localPosition = Vector3.Lerp(start, end, Mathf.SmoothStep(0f, 1f, elapsed / seconds));
+                yield return null;
+            }
+            moving.position = destination.position;
+        }
+
+        private void ResetBackground() => boxBackground.position = boxBackgroundStart.position;
+
+        private SpriteNumberLabel CreatePrice(Transform position, int value)
+        {
+            if (position == null) return null;
+            SpriteNumberLabel label = SpriteNumberLabel.Create(position, priceDigits, priceDigitScale)
+                .GetComponent<SpriteNumberLabel>();
+            label.SetValue(value.ToString());
+            foreach (SpriteRenderer renderer in label.GetComponentsInChildren<SpriteRenderer>()) renderer.sortingOrder = 1100;
+            return label;
+        }
+
+        private static Transform FindCardItemPosition(Transform card)
+        {
+            foreach (Transform child in card)
+                if (string.Equals(child.name.Trim(), "item pos", StringComparison.OrdinalIgnoreCase)) return child;
+            return null;
+        }
+
+        private static void UseUnscaledAnimation(GameObject target)
+        {
+            if (target.TryGetComponent(out Animator animator)) animator.updateMode = AnimatorUpdateMode.UnscaledTime;
+        }
+
+        private static Vector3 ScaleXY(Vector3 scale, float multiplier) => new Vector3(scale.x * multiplier, scale.y * multiplier, scale.z);
+
+        private static bool Contains(BoxCollider2D collider, Vector2 screen)
+        {
+            Transform box = collider.transform;
+            Vector2 point = box.InverseTransformPoint(DeliveryView.WorldPoint(screen, box.position.z));
+            Vector2 offset = point - collider.offset;
+            Vector2 half = collider.size * 0.5f;
+            return Mathf.Abs(offset.x) <= half.x && Mathf.Abs(offset.y) <= half.y;
+        }
+
+        private static bool Overlaps(BoxCollider2D card, BoxCollider2D target)
+        {
+            // The authored rectangles stay axis-aligned within the roulette panel,
+            // so test their current transforms even on the same frame as release.
+            Transform surface = target.transform;
+            Vector2 center = surface.InverseTransformPoint(card.transform.TransformPoint(card.offset));
+            Vector2 scale = surface.InverseTransformVector(card.transform.TransformVector(card.size));
+            Vector2 offset = center - target.offset;
+            Vector2 half = (target.size + new Vector2(Mathf.Abs(scale.x), Mathf.Abs(scale.y))) * 0.5f;
+            return Mathf.Abs(offset.x) <= half.x && Mathf.Abs(offset.y) <= half.y;
+        }
+    }
+}

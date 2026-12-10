@@ -16,7 +16,7 @@ public class Building : MonoBehaviour
         [FormerlySerializedAs("oxygenPrice")]
         public int purchaseOxygenCost = 10;
         public float constructionTime = 3f;
-        [Tooltip("상자 배달로 채우는 재고 게이지의 최대값입니다. 1레벨은 배달당 1/6, 2레벨은 1/3이 채워집니다.")]
+        [Tooltip("상자 배달로 채우는 재고 게이지의 최대값입니다. 1레벨은 배달당 1/3, 2레벨은 1/2가 채워집니다.")]
         [FormerlySerializedAs("totalSalaryCapacity")]
         public int boxStockCapacity = 10;
     }
@@ -551,7 +551,7 @@ public class Building : MonoBehaviour
         if (!CanRefillGauge())
             return false;
 
-        AddGauge(MaxSalary / (level >= 2 ? 3f : 6f), true);
+        AddGauge(MaxSalary / (level >= 2 ? 2f : 3f), true);
         return true;
     }
 

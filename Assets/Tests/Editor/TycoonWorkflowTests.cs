@@ -372,11 +372,11 @@ public sealed class TycoonWorkflowTests
         Assert.AreEqual(30, village.CurrentEnergy);
     }
 
-    [TestCase(1, 100, 6)]
-    [TestCase(1, 10, 6)]
-    [TestCase(2, 100, 3)]
-    [TestCase(2, 10, 3)]
-    [TestCase(2, 300, 3)]
+    [TestCase(1, 100, 3)]
+    [TestCase(1, 10, 3)]
+    [TestCase(2, 100, 2)]
+    [TestCase(2, 10, 2)]
+    [TestCase(2, 300, 2)]
     public void DeliveryRefillsExactLevelFractionAndCapsAtFull(int level, int capacity, int deliveriesToFill)
     {
         Set(breadBuilding, "level", level);
@@ -683,8 +683,8 @@ public sealed class TycoonWorkflowTests
         Assert.IsFalse(inventory.IsDelivering);
     }
 
-    [TestCase(1, 100, 6)]
-    [TestCase(2, 300, 3)]
+    [TestCase(1, 100, 3)]
+    [TestCase(2, 300, 2)]
     public void SuccessfulDeliveryCreditsOnPlacementAndKeepsVisualUntilFadeCompletes(int level, int capacity, int divisor)
     {
         Set(breadBuilding, "level", level);
@@ -843,7 +843,7 @@ public sealed class TycoonWorkflowTests
         Assert.IsNull(typeof(DeliveryArrival).GetField("delivered", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(arrival));
         Set(breadBuilding, "isPlaced", true);
         Call(arrival, "Advance", 0f);
-        Assert.That(breadBuilding.CurrentSalary, Is.EqualTo(breadBuilding.MaxSalary / 6f).Within(0.0001f));
+        Assert.That(breadBuilding.CurrentSalary, Is.EqualTo(breadBuilding.MaxSalary / 3f).Within(0.0001f));
         Assert.IsTrue(arrival == null);
     }
 

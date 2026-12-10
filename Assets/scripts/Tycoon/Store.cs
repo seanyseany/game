@@ -8,15 +8,33 @@ namespace Tycoon
     public sealed class Store : MonoBehaviour
     {
         [SerializeField] private GameObject storeInPrefab;
+        [SerializeField] private Roulette roulettePrefab;
         [SerializeField, FormerlySerializedAs("panelParent"), Tooltip("패널이 표시될 위치. Canvas 안의 PanelPosition 또는 월드 위치를 등록하세요. 비우면 화면 중앙입니다.")]
         private Transform panelPosition;
         private StoreIn panel;
+        private Roulette roulette;
         private bool ownsPanel;
+        private bool ownsRoulette;
 
         private void Awake() { DeliveryView.BindClick(gameObject, Toggle); }
 
         public void Toggle()
         {
+            if (roulettePrefab != null)
+            {
+                if (roulette == null)
+                {
+                    ownsRoulette = !roulettePrefab.gameObject.scene.IsValid();
+                    roulette = DeliveryView.ResolvePanel(roulettePrefab.gameObject, panelPosition).GetComponent<Roulette>();
+                }
+                else if (roulette.gameObject.activeSelf)
+                {
+                    roulette.Close();
+                    return;
+                }
+                roulette.Show(gameObject);
+                return;
+            }
             if (panel == null)
             {
                 if (storeInPrefab == null) { Debug.LogWarning("Store: StoreIn 프리팹을 등록하세요.", this); return; }
@@ -30,6 +48,10 @@ namespace Tycoon
             else panel.Show();
         }
 
-        private void OnDestroy() { if (ownsPanel && panel != null) Destroy(panel.gameObject); }
+        private void OnDestroy()
+        {
+            if (ownsRoulette && roulette != null) Destroy(roulette.gameObject);
+            if (ownsPanel && panel != null) Destroy(panel.gameObject);
+        }
     }
 }
