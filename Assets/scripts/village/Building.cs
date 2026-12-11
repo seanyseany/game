@@ -99,6 +99,7 @@ public class Building : MonoBehaviour
     private const float DragPreparationLeadTimeSeconds = 0.15f;
     private const int DragSortingOrderBoost = 1000;
     private const float CustomerPurchaseReentryBlockSeconds = 0.5f;
+    private const float DeliveryFeedbackSeconds = 0.55f;
 
     private CustomerBlood counterCustomer;
     private CustomerBlood queueCustomer1;
@@ -131,6 +132,10 @@ public class Building : MonoBehaviour
     private float customerPurchaseBlockedUntil = -10f;
     private Slider salaryStatusSlider;
     private Image salaryStatusFillImage;
+    private Coroutine deliveryFeedbackRoutine;
+    private Tycoon.BuildingDeliveryVisual deliveryVisual;
+    private float deliveryGaugeStart;
+    private float deliveryGaugeProgress = 1f;
 
     private static readonly Color SalaryLowFillColor = new Color(0.9f, 0.18f, 0.16f, 1f);
     private const float SalaryLowFillThreshold = 1f / 3f;
@@ -192,10 +197,12 @@ public class Building : MonoBehaviour
     private void OnEnable()
     {
         if (!DeliveryBuildings.Contains(this)) DeliveryBuildings.Add(this);
+        UpdateStatusBarFill();
     }
 
     private void OnDisable()
     {
+        StopDeliveryFeedback();
         holdShake.Stop();
         DeliveryBuildings.Remove(this);
         VillagePointerCapture.Release(this);
@@ -516,6 +523,7 @@ public class Building : MonoBehaviour
 
     public void SetLevel(int nextLevel)
     {
+        if (level != Mathf.Clamp(nextLevel, 1, 2)) StopDeliveryFeedback();
         CancelWaitingCustomersForRelocation();
 
         if (activeOwnerBlood != null)
@@ -550,8 +558,28 @@ public class Building : MonoBehaviour
     {
         if (!CanRefillGauge())
             return false;
+        if (currentBoxStock >= MaxSalary)
+            return true;
 
-        AddGauge(MaxSalary / (level >= 2 ? 2f : 3f), true);
+        bool animate = Application.isPlaying;
+        if (animate)
+        {
+            float visibleFill = salaryStatusSlider != null ? salaryStatusSlider.value : StockFillRatio;
+            StopDeliveryFeedback();
+            deliveryGaugeStart = visibleFill;
+            deliveryGaugeProgress = 0f;
+        }
+
+        currentBoxStock = Mathf.Min(MaxSalary, currentBoxStock + MaxSalary / (level >= 2 ? 2f : 3f));
+        if (Mathf.Approximately(currentBoxStock, MaxSalary)) currentBoxStock = MaxSalary;
+        UpdateWorkingStateFromSalary(true);
+        PushStateToVillageManagement(true);
+
+        if (animate && isActiveAndEnabled)
+        {
+            deliveryVisual = new Tycoon.BuildingDeliveryVisual(BottomAnchor.position, level1.buildingPrefab, level2.buildingPrefab);
+            deliveryFeedbackRoutine = StartCoroutine(AnimateDeliveryFeedback());
+        }
         return true;
     }
 
@@ -566,17 +594,31 @@ public class Building : MonoBehaviour
         return currentPath == null || (!currentPath.HasActiveConstruction && currentPath.Building == this);
     }
 
-    private void AddGauge(float amount, bool immediate = false)
+    private IEnumerator AnimateDeliveryFeedback()
     {
-        if (amount <= 0f || currentBoxStock >= MaxSalary)
-            return;
+        float started = Time.time;
+        while (true)
+        {
+            float progress = (Time.time - started) / DeliveryFeedbackSeconds;
+            if (progress >= 1f) break;
+            deliveryGaugeProgress = progress;
+            UpdateStatusBarFill();
+            deliveryVisual.Apply(progress);
+            yield return null;
+        }
 
-        currentBoxStock = Mathf.Clamp(currentBoxStock + amount, 0f, MaxSalary);
-        if (Mathf.Approximately(currentBoxStock, MaxSalary))
-            currentBoxStock = MaxSalary;
-        UpdateWorkingStateFromSalary(true);
-        RefreshStatusBar();
-        PushStateToVillageManagement(immediate);
+        deliveryFeedbackRoutine = null;
+        StopDeliveryFeedback();
+        UpdateStatusBarFill();
+    }
+
+    private void StopDeliveryFeedback()
+    {
+        if (deliveryFeedbackRoutine != null) StopCoroutine(deliveryFeedbackRoutine);
+        deliveryFeedbackRoutine = null;
+        deliveryVisual?.Clear();
+        deliveryVisual = null;
+        deliveryGaugeProgress = 1f;
     }
 
     public void PushStateToVillageManagement(bool immediate = false)
@@ -1208,7 +1250,6 @@ public class Building : MonoBehaviour
         if (boxStockGauge == null)
             return;
 
-        float normalized = MaxSalary > 0 ? Mathf.Clamp01((float)currentBoxStock / MaxSalary) : 0f;
         if (salaryStatusSlider != null)
         {
             salaryStatusSlider.minValue = 0f;
@@ -1217,16 +1258,24 @@ public class Building : MonoBehaviour
             salaryStatusSlider.direction = Slider.Direction.LeftToRight;
             salaryStatusSlider.interactable = false;
             salaryStatusSlider.transition = Selectable.Transition.None;
-            salaryStatusSlider.value = normalized;
         }
+
+        UpdateStatusBarFill();
+        boxStockGauge.gameObject.SetActive(true);
+        RefreshStatusBarAnchor();
+    }
+
+    private float StockFillRatio => MaxSalary > 0 ? Mathf.Clamp01(currentBoxStock / MaxSalary) : 0f;
+
+    private void UpdateStatusBarFill()
+    {
+        float normalized = Mathf.Lerp(deliveryGaugeStart, StockFillRatio, Mathf.SmoothStep(0f, 1f, deliveryGaugeProgress));
+        if (salaryStatusSlider != null) salaryStatusSlider.SetValueWithoutNotify(normalized);
 
         if (salaryStatusFillImage != null)
             salaryStatusFillImage.color = normalized > 0f && normalized <= SalaryLowFillThreshold
                 ? SalaryLowFillColor
                 : salaryStatusNormalFillColor;
-
-        boxStockGauge.gameObject.SetActive(true);
-        RefreshStatusBarAnchor();
     }
 
     private Image ResolveSalaryStatusFillImage()

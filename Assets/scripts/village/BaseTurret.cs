@@ -46,6 +46,10 @@ public abstract class BaseTurret : MonoBehaviour
     private Image ammoStatusFillImage;
     private Color ammoStatusNormalFillColor = Color.green;
     private bool ammoStatusNormalFillColorCaptured;
+    private Tycoon.TurretRefillVisual ammoRefillVisual;
+    private Coroutine ammoRefillRoutine;
+    private float ammoRefillStart;
+    private float ammoRefillProgress = 1f;
 
     private static readonly Color AmmoStatusLowFillColor = new Color(0.9f, 0.18f, 0.16f, 1f);
     private const float AmmoStatusLowFillThreshold = 1f / 3f;
@@ -55,6 +59,9 @@ public abstract class BaseTurret : MonoBehaviour
     public int Level => level;
     public int AmmoCurrent => ammoCurrent;
     public int AmmoCapacity => ammoCapacity;
+    internal float DisplayedAmmoFill => Mathf.Lerp(ammoRefillStart,
+        ammoCapacity > 0 ? Mathf.Clamp01((float)ammoCurrent / ammoCapacity) : 0f,
+        Mathf.SmoothStep(0f, 1f, ammoRefillProgress));
     public Vector2 BottomLocalPosition => bottomLocalPosition;
     public Sprite CurrentSprite => GetDataForLevel(level).sprite;
     public int CurrentOxygenPrice => GetDataForLevel(level).oxygenPrice;
@@ -73,6 +80,12 @@ public abstract class BaseTurret : MonoBehaviour
         RefreshStatusBarAnchor();
     }
 
+    protected virtual void OnDisable()
+    {
+        StopAmmoRefillFeedback();
+        UpdateAmmoStatusFill();
+    }
+
     public void AssignSlot(string nextSlotId)
     {
         slotId = nextSlotId;
@@ -80,6 +93,7 @@ public abstract class BaseTurret : MonoBehaviour
 
     public void ApplyLevel(int targetLevel, bool keepAmmoRatio)
     {
+        StopAmmoRefillFeedback();
         int previousCapacity = Mathf.Max(1, ammoCapacity);
         float fillRatio = previousCapacity > 0 ? (float)ammoCurrent / previousCapacity : 0f;
 
@@ -96,6 +110,7 @@ public abstract class BaseTurret : MonoBehaviour
 
     public void ApplySavedState(int savedLevel, int savedCurrentAmmo, int savedMaxAmmo)
     {
+        StopAmmoRefillFeedback();
         level = Mathf.Clamp(savedLevel, 1, 3);
         ammoCapacity = Mathf.Max(0, GetDataForLevel(level).ammoCapacity);
 
@@ -152,6 +167,15 @@ public abstract class BaseTurret : MonoBehaviour
         if (!VillageManagement.Instance.TrySpendOxygen(price))
             return false;
 
+        bool animate = Application.isPlaying && isActiveAndEnabled;
+        if (animate)
+        {
+            float visibleFill = DisplayedAmmoFill;
+            StopAmmoRefillFeedback();
+            ammoRefillStart = visibleFill;
+            ammoRefillProgress = 0f;
+        }
+
         if (percent >= 100)
             ammoCurrent = ammoCapacity;
         else
@@ -160,7 +184,53 @@ public abstract class BaseTurret : MonoBehaviour
         RebuildReloadVisual();
         RefreshStatusBar();
         PushState(true);
+
+        if (animate && isActiveAndEnabled)
+        {
+            ammoRefillVisual = new Tycoon.TurretRefillVisual(transform, bottomLocalPosition);
+            ammoRefillRoutine = StartCoroutine(AnimateAmmoRefill());
+        }
         return true;
+    }
+
+    private IEnumerator AnimateAmmoRefill()
+    {
+        const float growSeconds = .14f;
+        const float settleSeconds = .41f;
+        const float totalSeconds = growSeconds + settleSeconds;
+        float started = Time.time;
+        for (float elapsed = 0f; elapsed < growSeconds; elapsed = Time.time - started)
+        {
+            ApplyAmmoRefillFeedback(elapsed / totalSeconds, Mathf.SmoothStep(1f, 1.1f, elapsed / growSeconds));
+            yield return null;
+        }
+
+        started = Time.time;
+        for (float elapsed = 0f; elapsed < settleSeconds; elapsed = Time.time - started)
+        {
+            ApplyAmmoRefillFeedback((growSeconds + elapsed) / totalSeconds, Mathf.SmoothStep(1.1f, 1f, elapsed / settleSeconds));
+            yield return null;
+        }
+
+        ammoRefillRoutine = null;
+        StopAmmoRefillFeedback();
+        UpdateAmmoStatusFill();
+    }
+
+    private void ApplyAmmoRefillFeedback(float progress, float size)
+    {
+        ammoRefillProgress = progress;
+        UpdateAmmoStatusFill();
+        ammoRefillVisual.Apply(progress, size);
+    }
+
+    private void StopAmmoRefillFeedback()
+    {
+        if (ammoRefillRoutine != null) StopCoroutine(ammoRefillRoutine);
+        ammoRefillRoutine = null;
+        ammoRefillVisual?.Clear();
+        ammoRefillVisual = null;
+        ammoRefillProgress = 1f;
     }
 
     public int GetBulletPriceForPercent(int percent, TurretBullet bulletPrefab = null)
@@ -288,13 +358,12 @@ public abstract class BaseTurret : MonoBehaviour
 
     protected void RefreshStatusBar()
     {
-        if (ammoStatusBar == null)
+        if (ammoStatusBar == null || (ammoStatusSlider == null && ammoStatusFillImage == null))
             ResolveStatusBar();
 
         if (ammoStatusBar == null)
             return;
 
-        float normalized = ammoCapacity > 0 ? Mathf.Clamp01((float)ammoCurrent / ammoCapacity) : 0f;
         if (ammoStatusSlider != null)
         {
             ammoStatusSlider.minValue = 0f;
@@ -303,8 +372,17 @@ public abstract class BaseTurret : MonoBehaviour
             ammoStatusSlider.direction = Slider.Direction.LeftToRight;
             ammoStatusSlider.interactable = false;
             ammoStatusSlider.transition = Selectable.Transition.None;
-            ammoStatusSlider.value = normalized;
         }
+
+        UpdateAmmoStatusFill();
+        ammoStatusBar.gameObject.SetActive(true);
+        RefreshStatusBarAnchor();
+    }
+
+    private void UpdateAmmoStatusFill()
+    {
+        float normalized = DisplayedAmmoFill;
+        if (ammoStatusSlider != null) ammoStatusSlider.value = normalized;
 
         if (ammoStatusFillImage != null)
         {
@@ -312,9 +390,6 @@ public abstract class BaseTurret : MonoBehaviour
                 ? AmmoStatusLowFillColor
                 : ammoStatusNormalFillColor;
         }
-
-        ammoStatusBar.gameObject.SetActive(true);
-        RefreshStatusBarAnchor();
     }
 
     private Image ResolveAmmoStatusFillImage()

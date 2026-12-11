@@ -254,7 +254,7 @@ public class O2 : MonoBehaviour, IReinitializable
         if (player == null)
             return !string.IsNullOrEmpty(playerTag) && other.CompareTag(playerTag);
 
-        Collider2D playerBodyCollider = player.GetComponent<Collider2D>();
+        Collider2D playerBodyCollider = player.BodyCollider;
         return playerBodyCollider != null && other == playerBodyCollider;
     }
 

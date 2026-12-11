@@ -9,8 +9,12 @@ public abstract class VillageResourceUI : MonoBehaviour
     [SerializeField] private string prefix;
 
     private VillageManagement boundManager;
+    private VillageManagement.ResourceSnapshot latestSnapshot;
+    private Vector3 trainCountBaseScale;
+    private bool showingTrainCount;
 
     protected abstract VillageManagement.ResourceType ResourceType { get; }
+    internal VillageManagement.ResourceType DisplayedResource => ResourceType;
 
     protected virtual void Awake()
     {
@@ -26,6 +30,7 @@ public abstract class VillageResourceUI : MonoBehaviour
 
     protected virtual void OnDisable()
     {
+        FinishTrainCount();
         VillageManagement.InstanceReady -= TryBind;
 
         if (boundManager == null)
@@ -53,6 +58,35 @@ public abstract class VillageResourceUI : MonoBehaviour
         if (snapshot.type != ResourceType)
             return;
 
+        latestSnapshot = snapshot;
+        if (!showingTrainCount) DisplaySnapshot(snapshot);
+    }
+
+    internal void ShowTrainCount(int remaining, float scale)
+    {
+        if (!isActiveAndEnabled || boundManager == null || (valueText == null && resourceSlider == null)) return;
+        if (!showingTrainCount)
+        {
+            showingTrainCount = true;
+            trainCountBaseScale = transform.localScale;
+        }
+
+        transform.localScale = new Vector3(trainCountBaseScale.x * scale, trainCountBaseScale.y * scale, trainCountBaseScale.z);
+        VillageManagement.ResourceSnapshot visible = latestSnapshot;
+        visible.current = Mathf.Max(0, visible.current - remaining);
+        DisplaySnapshot(visible);
+    }
+
+    internal void FinishTrainCount()
+    {
+        if (!showingTrainCount) return;
+        showingTrainCount = false;
+        transform.localScale = trainCountBaseScale;
+        DisplaySnapshot(latestSnapshot);
+    }
+
+    private void DisplaySnapshot(VillageManagement.ResourceSnapshot snapshot)
+    {
         if (valueText != null)
         {
             valueText.text = string.IsNullOrEmpty(prefix)

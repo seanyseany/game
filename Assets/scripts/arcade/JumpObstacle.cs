@@ -121,7 +121,7 @@ public class JumpObstacle : MonoBehaviour, IReinitializeOnEnable
         if (player == null)
             return;
 
-        Collider2D playerCollider = player.GetComponent<Collider2D>() ?? other;
+        Collider2D playerCollider = player.BodyCollider ?? other;
         if (playerCollider == null || !edgeCollider.IsTouching(playerCollider))
             return;
 

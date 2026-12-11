@@ -988,7 +988,7 @@ public class GameData : MonoBehaviour
         if (villageManagement == null)
             return;
 
-        villageManagement.ApplyArcadeResults(GetO2Score(), GetCleanScore());
+        villageManagement.QueueArcadeResults(GetO2Score(), GetCleanScore());
     }
 
     private IEnumerator GameOverSlowStop()
@@ -1304,7 +1304,7 @@ public class GameData : MonoBehaviour
         gameOverUiRef = null;
     }
 
-    private static bool IsArcadeScene(Scene scene)
+    internal static bool IsArcadeScene(Scene scene)
     {
         if (!scene.IsValid() || string.IsNullOrEmpty(scene.name))
             return false;

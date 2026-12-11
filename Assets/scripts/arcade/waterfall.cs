@@ -141,7 +141,7 @@ public class waterfall : MonoBehaviour, IReinitializeOnEnable
             return;
 
         touchingPlayer = player;
-        touchingPlayerCollider = player.GetComponent<Collider2D>() ?? other;
+        touchingPlayerCollider = player.BodyCollider ?? other;
         EnsureWaterfallHit();
     }
 
@@ -162,8 +162,8 @@ public class waterfall : MonoBehaviour, IReinitializeOnEnable
             return false;
 
         Collider2D playerCollider = touchingPlayerCollider;
-        if (playerCollider == null)
-            playerCollider = touchingPlayer.GetComponent<Collider2D>();
+        if (playerCollider == null || !playerCollider.enabled)
+            playerCollider = touchingPlayer.BodyCollider;
 
         if (playerCollider == null || !playerCollider.enabled)
             return false;

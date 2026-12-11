@@ -21,7 +21,11 @@ namespace Tycoon
             [NonSerialized] public Vector3 restScale;
             [NonSerialized] public GameObject item;
             [NonSerialized] public GameObject view;
-            [NonSerialized] public int pairAttempts;
+            [NonSerialized] public GameObject packingView;
+            [NonSerialized] public Vector3 packingViewScale;
+            [NonSerialized] public int pairSpinsUntilMatch;
+            [NonSerialized] public RouletteBlockGlow glow;
+            [NonSerialized] public float glowJoinedAt;
         }
 
         [Serializable]
@@ -47,17 +51,26 @@ namespace Tycoon
             public GameObject item;
         }
 
+        private enum OwnerPose { Idle, Anticipating, Clapping }
+
         private const int RegularSlots = 7;
         private const int BlockCount = 3;
         private const int AllBlocks = (1 << BlockCount) - 1;
         private const int PairSpinLimit = 4;
         private const float RevealPulseSeconds = 0.16f;
+        private const float GlowLapSeconds = 1.7f;
+        private static readonly string[] OwnerIdleTriggers = { "sleep", "snore", "blink" };
+        private static readonly string[] OwnerAnticipationTriggers = { "anticipate1", "anticipate2" };
 
         [Header("가격 · 확률")]
         [SerializeField, Min(0)] private int handleEnergyPrice = 3;
         [SerializeField, Min(0)] private int downEnergyPrice = 1;
         [SerializeField, Range(0f, 100f)] private float jokerPercent = 5f;
+        [Tooltip("전체 회전에서 조커 없이 같은 아이템 3개가 나올 확률입니다. 그 외 회전에는 각 칸에 Joker Percent를 적용합니다.")]
+        [SerializeField, Range(0f, 100f)] private float fullSpinMatchPercent = 5f;
         [SerializeField, Min(0f)] private float spinSeconds = 1.5f;
+        [SerializeField, Min(0f)] private float spinSecondsExtra1 = 1.7f;
+        [SerializeField, Min(0f)] private float spinSecondsExtra2 = 1.9f;
 
         [Header("아이템")]
         [SerializeField] private BuildingItem[] buildingItems = new BuildingItem[7];
@@ -88,6 +101,12 @@ namespace Tycoon
         [SerializeField] private Transform pairHintStart;
         [SerializeField] private Transform pairHintEnd;
 
+        [Header("오너 · 지붕")]
+        [SerializeField] private Animator owner;
+        [SerializeField] private Transform roof;
+        [SerializeField] private Transform roofStart;
+        [SerializeField] private Transform roofEnd;
+
         private readonly List<GameObject> regularPool = new List<GameObject>(RegularSlots);
         private readonly List<GameObject> availableCurrencies = new List<GameObject>(5);
         private readonly List<Card> storedCards = new List<Card>(2);
@@ -98,11 +117,19 @@ namespace Tycoon
         private Vector3 boxScale;
         private Coroutine backgroundMotion;
         private Coroutine pairHintMotion;
+        private Coroutine matchGlowRoutine;
+        private int matchGlowMask;
+        private int alternateGlowMask;
+        private float matchGlowStarted;
+        private int alternateGlowFirstLap;
         private TMP_Text pairHintLabel;
         private bool pairHintVisible;
+        private SpriteRenderer ownerSprite;
+        private OwnerPose? ownerPose;
         private Card draggedCard;
         private bool ready;
         private int spinningBlocks;
+        private bool fullSpinInProgress;
         private bool boxRaised;
         private bool packing;
 
@@ -136,6 +163,11 @@ namespace Tycoon
                 UseUnscaledAnimation(block.surface.gameObject);
             }
             UseUnscaledAnimation(handle.gameObject);
+            if (owner != null)
+            {
+                owner.updateMode = AnimatorUpdateMode.UnscaledTime;
+                ownerSprite = owner.GetComponent<SpriteRenderer>();
+            }
             ResetBackground();
             if (pairHint != null) pairHintLabel = pairHint.GetComponentInChildren<TMP_Text>(true);
             ResetPairHint();
@@ -148,6 +180,11 @@ namespace Tycoon
             DeliveryWindows.Register(gameObject, Close, GetComponent<BoxCollider2D>(), opener);
             DeliveryWindows.Open(gameObject);
             if (!ready) return;
+            if (roof != null && roofStart != null && roofEnd != null)
+            {
+                roof.position = roofStart.position;
+                StartCoroutine(MoveToMarker(roof, roofEnd));
+            }
             DeliveryView.Trigger(handle.gameObject, "steady");
             foreach (Block block in blocks) DeliveryView.Trigger(block.surface.gameObject, "steady");
             DeliveryView.Trigger(box, "box-open");
@@ -161,15 +198,23 @@ namespace Tycoon
             if (!ready) return;
             DeliveryRuntime.Current?.CancelDrag(this);
             StopAllCoroutines();
+            ClearPackingViews();
+            matchGlowRoutine = null;
+            matchGlowMask = alternateGlowMask = 0;
+            foreach (Block block in blocks) block.glow?.Hide();
             backgroundMotion = null;
             ResetPairHint();
+            ownerPose = null;
+            if (ownerSprite != null) ownerSprite.sortingOrder = 970;
+            if (roof != null && roofStart != null) roof.position = roofStart.position;
             boxRaised = false;
             if (boxPointer != null) boxPointer.enabled = false;
 
             // A paid spin remains settled if its window closes during the animation.
             RevealPending(AllBlocks);
-            SetBlockScales(AllBlocks, 1f);
+            foreach (Block block in blocks) block.surface.transform.localScale = block.restScale;
             spinningBlocks = 0;
+            fullSpinInProgress = false;
             packing = false;
             if (box != null)
             {
@@ -184,7 +229,7 @@ namespace Tycoon
         {
             bool useHandle = blockIndex < 0;
             int selection = useHandle ? AllBlocks : 1 << blockIndex;
-            if (!ready || packing || draggedCard != null || (spinningBlocks & selection) != 0)
+            if (!ready || packing || draggedCard != null || fullSpinInProgress || (spinningBlocks & selection) != 0)
                 return false;
             if (boxRaised && backgroundMotion != null) return false;
 
@@ -202,16 +247,17 @@ namespace Tycoon
             if (cost > 0 && (village == null || !village.TrySpendEnergy(cost))) return false;
 
             spinningBlocks |= selection;
+            fullSpinInProgress = useHandle;
             SetBoxRaised(false);
-            for (int i = 0; i < blocks.Length; i++)
+            if (useHandle)
             {
-                if ((selection & (1 << i)) == 0) continue;
-                Block block = blocks[i];
-                block.pairAttempts = !useHandle && GetPairItem(i) != null ? block.pairAttempts + 1 : 0;
-                pendingItems[i] = DrawItem(UnityEngine.Random.value, UnityEngine.Random.Range(0, RegularSlots));
+                foreach (Block block in blocks) block.pairSpinsUntilMatch = 0;
+                DrawFullSpinItems();
             }
-            RefreshPairHint();
-            StartCoroutine(Spin(selection, useHandle));
+            else pendingItems[blockIndex] = DrawDownSpinItem(blockIndex);
+
+            RefreshBoardFeedback();
+            StartCoroutine(useHandle ? SpinAll() : SpinBlock(blockIndex, spinSeconds));
             return true;
         }
 
@@ -249,6 +295,70 @@ namespace Tycoon
             return jokerPrefab != null;
         }
 
+        private void DrawFullSpinItems()
+        {
+            if (fullSpinMatchPercent >= 100f || UnityEngine.Random.value * 100f < fullSpinMatchPercent)
+            {
+                GameObject match = regularPool[UnityEngine.Random.Range(0, RegularSlots)];
+                Array.Fill(pendingItems, match);
+                return;
+            }
+
+            for (int i = 0; i < pendingItems.Length; i++)
+                pendingItems[i] = DrawItem(UnityEngine.Random.value, UnityEngine.Random.Range(0, RegularSlots));
+
+            GameObject first = pendingItems[0];
+            if (first == jokerPrefab || pendingItems[1] != first || pendingItems[2] != first) return;
+
+            // Keep the Joker rolls and replace one regular item to enforce the configured triple chance.
+            int replacementIndex = UnityEngine.Random.Range(0, pendingItems.Length);
+            pendingItems[replacementIndex] = DrawOtherRegularItem(first) ?? jokerPrefab;
+        }
+
+        private GameObject DrawOtherRegularItem(GameObject excluded)
+        {
+            int alternativeCount = 0;
+            foreach (GameObject item in regularPool)
+                if (item != excluded) alternativeCount++;
+
+            if (alternativeCount > 0)
+            {
+                int selectedAlternative = UnityEngine.Random.Range(0, alternativeCount);
+                foreach (GameObject item in regularPool)
+                {
+                    if (item != excluded && selectedAlternative-- == 0) return item;
+                }
+            }
+
+            // The seven seats can all contain the same currency.
+            int currencyIndex = availableCurrencies.IndexOf(excluded);
+            int count = availableCurrencies.Count - (currencyIndex >= 0 ? 1 : 0);
+            if (count == 0) return null;
+            int index = UnityEngine.Random.Range(0, count);
+            return availableCurrencies[currencyIndex >= 0 && index >= currencyIndex ? index + 1 : index];
+        }
+
+        private GameObject DrawDownSpinItem(int blockIndex)
+        {
+            Block block = blocks[blockIndex];
+            GameObject pair = GetPairItem(blockIndex);
+            if (pair == null || pair == jokerPrefab)
+            {
+                block.pairSpinsUntilMatch = 0;
+                return DrawItem(UnityEngine.Random.value, UnityEngine.Random.Range(0, RegularSlots));
+            }
+
+            if (block.pairSpinsUntilMatch == 0)
+                block.pairSpinsUntilMatch = UnityEngine.Random.Range(1, PairSpinLimit + 1);
+            if (--block.pairSpinsUntilMatch == 0) return pair;
+
+            // Neither the matching item nor a Joker can finish the set before its selected spin.
+            GameObject miss = DrawOtherRegularItem(pair);
+            if (miss != null) return miss;
+            block.pairSpinsUntilMatch = 0;
+            return pair;
+        }
+
         private GameObject DrawItem(float roll, int slot)
         {
             return (jokerPercent >= 100f || roll * 100f < jokerPercent) ? jokerPrefab : regularPool[slot];
@@ -266,42 +376,49 @@ namespace Tycoon
             return second == jokerPrefab || first == second ? first : null;
         }
 
-        private IEnumerator Spin(int selection, bool handleMoving)
+        private IEnumerator SpinAll()
         {
             while (backgroundMotion != null) yield return null;
-            if (handleMoving) DeliveryView.Trigger(handle.gameObject, "move");
-            for (int i = 0; i < blocks.Length; i++)
+            float[] durations = { spinSeconds, spinSecondsExtra1, spinSecondsExtra2 };
+            for (int i = durations.Length - 1; i > 0; i--)
             {
-                if ((selection & (1 << i)) == 0) continue;
-                Block block = blocks[i];
-                SetBlock(block, null);
-                DeliveryView.Trigger(block.surface.gameObject, "move");
+                int other = UnityEngine.Random.Range(0, i + 1);
+                (durations[i], durations[other]) = (durations[other], durations[i]);
             }
+
+            DeliveryView.Trigger(handle.gameObject, "move");
+            for (int i = 0; i < blocks.Length; i++)
+                StartCoroutine(SpinBlock(i, durations[i]));
+
+            float handleSeconds = Mathf.Min(0.384f, Mathf.Max(spinSeconds, Mathf.Max(spinSecondsExtra1, spinSecondsExtra2)));
+            float started = Time.unscaledTime;
+            while (Time.unscaledTime - started < handleSeconds) yield return null;
+            DeliveryView.Trigger(handle.gameObject, "steady");
+        }
+
+        private IEnumerator SpinBlock(int blockIndex, float seconds)
+        {
+            while (backgroundMotion != null) yield return null;
+            Block block = blocks[blockIndex];
+            SetBlock(block, null);
+            DeliveryView.Trigger(block.surface.gameObject, "move");
 
             float started = Time.unscaledTime;
-            while (Time.unscaledTime - started < spinSeconds)
-            {
-                if (handleMoving && Time.unscaledTime - started >= 0.384f)
-                {
-                    DeliveryView.Trigger(handle.gameObject, "steady");
-                    handleMoving = false;
-                }
-                yield return null;
-            }
-            if (handleMoving) DeliveryView.Trigger(handle.gameObject, "steady");
+            while (Time.unscaledTime - started < seconds) yield return null;
 
+            int selection = 1 << blockIndex;
             RevealPending(selection);
-            for (int i = 0; i < blocks.Length; i++)
-                if ((selection & (1 << i)) != 0)
-                    DeliveryView.Trigger(blocks[i].surface.gameObject, "steady");
+            DeliveryView.Trigger(block.surface.gameObject, "steady");
 
             for (float elapsed = 0f; elapsed < RevealPulseSeconds; elapsed += Time.unscaledDeltaTime)
             {
-                SetBlockScales(selection, Mathf.Lerp(1.05f, 1f, elapsed / RevealPulseSeconds));
+                float scale = Mathf.Lerp(1.05f, 1f, elapsed / RevealPulseSeconds);
+                block.surface.transform.localScale = ScaleXY(block.restScale, scale);
                 yield return null;
             }
-            SetBlockScales(selection, 1f);
+            block.surface.transform.localScale = block.restScale;
             spinningBlocks &= ~selection;
+            if (spinningBlocks == 0) fullSpinInProgress = false;
             CheckMatch();
         }
 
@@ -310,32 +427,17 @@ namespace Tycoon
             for (int i = 0; i < blocks.Length; i++)
             {
                 if ((selection & (1 << i)) == 0 || pendingItems[i] == null) continue;
-                Block block = blocks[i];
-                GameObject result = pendingItems[i];
-                if (block.pairAttempts > 0)
-                {
-                    GameObject pair = GetPairItem(i);
-                    if (pair != null && block.pairAttempts >= PairSpinLimit) result = pair;
-                    if (result == pair) block.pairAttempts = 0;
-                }
-                SetBlock(block, result);
+                SetBlock(blocks[i], pendingItems[i]);
                 pendingItems[i] = null;
             }
-            RefreshPairHint();
-        }
-
-        private void SetBlockScales(int selection, float factor)
-        {
-            for (int i = 0; i < blocks.Length; i++)
-                if ((selection & (1 << i)) != 0)
-                    blocks[i].surface.transform.localScale = ScaleXY(blocks[i].restScale, factor);
+            RefreshBoardFeedback();
         }
 
         private void SetBlock(Block block, GameObject item)
         {
             if (block.item != item)
                 foreach (Block other in blocks)
-                    if (other != block) other.pairAttempts = 0;
+                    if (other != block) other.pairSpinsUntilMatch = 0;
 
             DeliveryView.Remove(block.view);
             block.item = item;
@@ -461,7 +563,7 @@ namespace Tycoon
         {
             if (!isActiveAndEnabled) return;
             if (!Busy) SetBoxRaised(GetMatch() != null);
-            RefreshPairHint();
+            RefreshBoardFeedback();
         }
 
         private void TryPack()
@@ -481,6 +583,7 @@ namespace Tycoon
             }
 
             boxPointer.enabled = false;
+            PlayOwnerPose(OwnerPose.Clapping);
             CurrencyItem currency = Array.Find(currencyItems, entry => entry?.prefab == item);
             VillageManagement village = VillageManagement.Instance;
             if (currency != null && village != null && currency.reward > 0)
@@ -489,8 +592,14 @@ namespace Tycoon
                 else village.AddEnergy(currency.reward);
             }
 
-            foreach (Block block in blocks) SetBlock(block, null);
-            RefreshPairHint();
+            foreach (Block block in blocks)
+            {
+                block.packingView = block.view;
+                if (block.packingView != null) block.packingViewScale = block.packingView.transform.localScale;
+                block.view = null;
+                SetBlock(block, null);
+            }
+            RefreshBoardFeedback();
             StartCoroutine(Pack());
         }
 
@@ -543,7 +652,20 @@ namespace Tycoon
         {
             DeliveryMotion.Reset(box.transform);
             DeliveryView.Trigger(box, "pack");
-            yield return new WaitForSecondsRealtime(0.24f);
+            const float itemGrowSeconds = 0.075f;
+            const float itemShrinkSeconds = 0.165f;
+            for (float elapsed = 0f; elapsed < itemGrowSeconds; elapsed += Time.unscaledDeltaTime)
+            {
+                ScalePackingViews(Mathf.SmoothStep(1f, 1.1f, elapsed / itemGrowSeconds));
+                yield return null;
+            }
+            for (float elapsed = 0f; elapsed < itemShrinkSeconds; elapsed += Time.unscaledDeltaTime)
+            {
+                ScalePackingViews(Mathf.SmoothStep(1.1f, 0f, elapsed / itemShrinkSeconds));
+                yield return null;
+            }
+            ClearPackingViews();
+
             const float shrinkSeconds = 0.22f;
             for (float elapsed = 0f; elapsed < shrinkSeconds; elapsed += Time.unscaledDeltaTime)
             {
@@ -561,6 +683,22 @@ namespace Tycoon
             boxRaised = false;
             packing = false;
             CheckMatch();
+        }
+
+        private void ScalePackingViews(float multiplier)
+        {
+            foreach (Block block in blocks)
+                if (block.packingView != null)
+                    block.packingView.transform.localScale = ScaleXY(block.packingViewScale, multiplier);
+        }
+
+        private void ClearPackingViews()
+        {
+            foreach (Block block in blocks)
+            {
+                DeliveryView.Remove(block.packingView);
+                block.packingView = null;
+            }
         }
 
         private GameObject CreateBox()
@@ -594,17 +732,96 @@ namespace Tycoon
             yield return MoveToMarker(boxBackground, destination);
             backgroundMotion = null;
             boxPointer.enabled = boxRaised;
-            RefreshPairHint();
+            RefreshBoardFeedback();
         }
 
-        private void RefreshPairHint()
+        private void RefreshBoardFeedback()
         {
-            if (!isActiveAndEnabled || pairHint == null || pairHintStart == null || pairHintEnd == null) return;
+            if (!isActiveAndEnabled) return;
+            int firstPair = 0;
+            int secondPair = 0;
+            for (int i = blocks.Length - 1; i >= 0; i--)
+            {
+                if (GetPairItem(i) == null) continue;
+                int pair = AllBlocks & ~(1 << i);
+                if (firstPair == 0) firstPair = pair;
+                else if (secondPair == 0) secondPair = pair;
+                else
+                {
+                    firstPair = AllBlocks;
+                    secondPair = 0;
+                }
+            }
+            bool hasPair = firstPair != 0;
+            SetMatchGlow(firstPair, secondPair);
+
+            if (!packing)
+            {
+                if (hasPair) PlayOwnerPose(OwnerPose.Anticipating);
+                // Keep the current pose while individual spins temporarily hide their items.
+                else if (fullSpinInProgress || Array.TrueForAll(pendingItems, item => item == null))
+                    PlayOwnerPose(OwnerPose.Idle);
+            }
+
+            RefreshPairHint(hasPair);
+        }
+
+        private void SetMatchGlow(int firstPair, int secondPair)
+        {
+            if (matchGlowMask == firstPair && alternateGlowMask == secondPair) return;
+            if (matchGlowRoutine == null) matchGlowStarted = Time.unscaledTime;
+            int lap = Mathf.FloorToInt((Time.unscaledTime - matchGlowStarted) / GlowLapSeconds);
+            int previousPair = GetVisibleGlowMask(lap);
+            matchGlowMask = firstPair;
+            alternateGlowMask = secondPair;
+            alternateGlowFirstLap = secondPair != 0 && previousPair == secondPair ? lap - 1 : lap;
+            if (firstPair != 0 && matchGlowRoutine == null) matchGlowRoutine = StartCoroutine(AnimateMatchGlow());
+        }
+
+        private int GetVisibleGlowMask(int lap)
+        {
+            return alternateGlowMask != 0 && (lap - alternateGlowFirstLap) % 2 != 0 ? alternateGlowMask : matchGlowMask;
+        }
+
+        private IEnumerator AnimateMatchGlow()
+        {
+            int previousLap = -1;
+            int showing = 0;
+            while (true)
+            {
+                float now = Time.unscaledTime;
+                float elapsedLaps = (now - matchGlowStarted) / GlowLapSeconds;
+                int lap = Mathf.FloorToInt(elapsedLaps);
+                float lapProgress = elapsedLaps - lap;
+                int visible = GetVisibleGlowMask(lap);
+                int newlyShowing = visible & ~showing;
+                // A light that is already moving finishes its current lap.
+                showing = lap == previousLap ? showing | visible : visible;
+                previousLap = lap;
+                for (int i = 0; i < blocks.Length; i++)
+                {
+                    Block block = blocks[i];
+                    int bit = 1 << i;
+                    if ((showing & bit) == 0)
+                    {
+                        block.glow?.Hide();
+                        continue;
+                    }
+                    if ((newlyShowing & bit) != 0) block.glowJoinedAt = now;
+                    block.glow ??= new RouletteBlockGlow(block.surface);
+                    block.glow.Render(lapProgress, (now - block.glowJoinedAt) / GlowLapSeconds);
+                }
+                if (showing == 0) break;
+                yield return null;
+            }
+            matchGlowRoutine = null;
+        }
+
+        private void RefreshPairHint(bool hasPair)
+        {
+            if (pairHint == null || pairHintStart == null || pairHintEnd == null) return;
             bool boxVisible = boxRaised || backgroundMotion != null || packing;
-            bool show = false;
-            if (!boxVisible)
-                for (int i = 0; i < blocks.Length && !show; i++)
-                    show = GetPairItem(i) != null;
+            bool show = hasPair && !boxVisible && !fullSpinInProgress;
             if (pairHintLabel != null && (show || boxVisible))
                 pairHintLabel.gameObject.SetActive(show);
             if (pairHintVisible == show) return;
@@ -620,6 +837,37 @@ namespace Tycoon
             yield return MoveToMarker(pairHint, show ? pairHintEnd : pairHintStart);
             if (!show) pairHint.gameObject.SetActive(false);
             pairHintMotion = null;
+        }
+
+        private void PlayOwnerPose(OwnerPose pose)
+        {
+            if (owner == null || !owner.isActiveAndEnabled || ownerPose == pose) return;
+            ownerPose = pose;
+            if (ownerSprite != null) ownerSprite.sortingOrder = pose == OwnerPose.Idle ? 970 : 990;
+            if (owner.runtimeAnimatorController == null) return;
+
+            string trigger;
+            switch (pose)
+            {
+                case OwnerPose.Anticipating:
+                    trigger = OwnerAnticipationTriggers[UnityEngine.Random.Range(0, OwnerAnticipationTriggers.Length)];
+                    break;
+                case OwnerPose.Clapping:
+                    trigger = "clap";
+                    break;
+                default:
+                    trigger = OwnerIdleTriggers[UnityEngine.Random.Range(0, OwnerIdleTriggers.Length)];
+                    break;
+            }
+
+            bool found = false;
+            foreach (AnimatorControllerParameter parameter in owner.parameters)
+            {
+                if (parameter.type != AnimatorControllerParameterType.Trigger) continue;
+                owner.ResetTrigger(parameter.nameHash);
+                found |= parameter.name == trigger;
+            }
+            if (found) owner.SetTrigger(trigger);
         }
 
         private void ResetPairHint()

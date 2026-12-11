@@ -135,7 +135,7 @@ public class Missile : MonoBehaviour, IRageTransformPauseHandler
         if (returned || forceDisabledByPool) return;
 
         // 플레이어 충돌
-        var player = other.GetComponent<Player>();
+        var player = Player.FindByBodyCollider(other);
         if (player != null)
         {
             if (GameData.Instance != null &&

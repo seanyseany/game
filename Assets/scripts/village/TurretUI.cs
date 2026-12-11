@@ -111,7 +111,7 @@ public class TurretUI : MonoBehaviour
             return;
 
         if (ammoFill != null)
-            ammoFill.fillAmount = boundTurret.AmmoCapacity > 0 ? (float)boundTurret.AmmoCurrent / boundTurret.AmmoCapacity : 0f;
+            ammoFill.fillAmount = boundTurret.DisplayedAmmoFill;
 
         RefreshAmmoButton(ammo30Button, ammo30Text, 30, ref displayedAmmo30Price);
         RefreshAmmoButton(ammo100Button, ammo100Text, 100, ref displayedAmmo100Price);

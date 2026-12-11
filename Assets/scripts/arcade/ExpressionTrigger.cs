@@ -17,7 +17,7 @@ public class ExpressionTrigger : MonoBehaviour
     {
         if (!isActiveAndEnabled || expression == null || !expression.isActiveAndEnabled) return;
         // Only the body collider counts; a child attack hitbox must not cross a boundary early.
-        Player player = other.GetComponent<Player>();
+        Player player = Player.FindByBodyCollider(other);
         if (player == null) return;
         if (boundary == Boundary.Start)
             expression.EnterStart(player);

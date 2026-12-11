@@ -118,6 +118,8 @@ public partial class VillageManagement : MonoBehaviour
         public List<string> ownedWhiteBloodCellIds = new List<string>();
         public int lifetimeArcadeOxygenEarned = 0;
         public int lifetimeArcadeEnergyEarned = 0;
+        public int pendingArcadeOxygen;
+        public int pendingArcadeEnergy;
         public string lastSavedUtc = string.Empty;
     }
 
@@ -181,6 +183,7 @@ public partial class VillageManagement : MonoBehaviour
     [Header("Arcade Reward Mapping")]
     [SerializeField] private bool awardArcadeOxygenToCurrentOxygen = true;
     [SerializeField] private bool awardArcadeEnergyToCurrentEnergy = true;
+    [SerializeField] private GameObject villageTrainPrefab;
 
     [Header("Arcade Players")]
     [SerializeField] private List<ArcadePlayerEntry> arcadePlayers = new List<ArcadePlayerEntry>
@@ -205,6 +208,7 @@ public partial class VillageManagement : MonoBehaviour
     private VillageManagementDebugProxy debugProxy;
     private bool ownsDebugProxyObject;
     private int preparedSceneHandle = int.MinValue;
+    private bool previousSceneWasArcade;
     private readonly List<GameObject> sceneRoots = new List<GameObject>();
     private readonly List<MonoBehaviour> sceneBehaviours = new List<MonoBehaviour>();
 
@@ -235,6 +239,7 @@ public partial class VillageManagement : MonoBehaviour
     public IReadOnlyList<string> OwnedWhiteBloodCellIds => saveData.ownedWhiteBloodCellIds;
     public IReadOnlyList<ArcadePlayerEntry> ArcadePlayers => arcadePlayers;
     public bool IsRestoreInProgress => restoreInProgress;
+    private bool HasPendingArcadeRewards => saveData.pendingArcadeOxygen > 0 || saveData.pendingArcadeEnergy > 0;
 
     public static VillageManagement EnsureInstance()
     {
@@ -255,6 +260,7 @@ public partial class VillageManagement : MonoBehaviour
     {
         if (Instance != null && Instance != this)
         {
+            if (Instance.villageTrainPrefab == null) Instance.villageTrainPrefab = villageTrainPrefab;
             Destroy(gameObject);
             return;
         }
@@ -406,6 +412,8 @@ public partial class VillageManagement : MonoBehaviour
         saveData.emergencyDifficulty = initial.emergencyDifficulty;
         saveData.lifetimeArcadeOxygenEarned = 0;
         saveData.lifetimeArcadeEnergyEarned = 0;
+        saveData.pendingArcadeOxygen = 0;
+        saveData.pendingArcadeEnergy = 0;
         saveData.lastSavedUtc = string.Empty;
         saveData.boxInventories?.Clear();
 
@@ -470,21 +478,33 @@ public partial class VillageManagement : MonoBehaviour
         FlushPendingSave();
     }
 
-    public void ApplyArcadeResults(int oxygenReward, int energyReward)
+    internal void QueueArcadeResults(int oxygenReward, int energyReward)
     {
         oxygenReward = Mathf.Max(0, oxygenReward);
         energyReward = Mathf.Max(0, energyReward);
 
-        saveData.lifetimeArcadeOxygenEarned += oxygenReward;
-        saveData.lifetimeArcadeEnergyEarned += energyReward;
+        saveData.lifetimeArcadeOxygenEarned = (int)Math.Min(int.MaxValue, (long)saveData.lifetimeArcadeOxygenEarned + oxygenReward);
+        saveData.lifetimeArcadeEnergyEarned = (int)Math.Min(int.MaxValue, (long)saveData.lifetimeArcadeEnergyEarned + energyReward);
 
         if (awardArcadeOxygenToCurrentOxygen)
-            AddOxygen(oxygenReward);
+            saveData.pendingArcadeOxygen = (int)Math.Min(int.MaxValue, (long)saveData.pendingArcadeOxygen + oxygenReward);
 
         if (awardArcadeEnergyToCurrentEnergy)
-            AddEnergy(energyReward);
+            saveData.pendingArcadeEnergy = (int)Math.Min(int.MaxValue, (long)saveData.pendingArcadeEnergy + energyReward);
 
         SaveAndBroadcast(SaveMode.Immediate);
+    }
+
+    internal void ClaimArcadeResults()
+    {
+        if (!HasPendingArcadeRewards) return;
+
+        saveData.currentOxygen = (int)Math.Min(saveData.oxygenCapacity, (long)saveData.currentOxygen + saveData.pendingArcadeOxygen);
+        saveData.currentEnergy = (int)Math.Min(saveData.energyCapacity, (long)saveData.currentEnergy + saveData.pendingArcadeEnergy);
+        saveData.pendingArcadeOxygen = 0;
+        saveData.pendingArcadeEnergy = 0;
+        SaveAndBroadcast(SaveMode.Immediate);
+        NotifyAllResourceSnapshots();
     }
 
     public void AddOxygen(int amount)
@@ -929,6 +949,8 @@ public partial class VillageManagement : MonoBehaviour
     {
         if (!scene.IsValid() || !scene.isLoaded || preparedSceneHandle == scene.handle) return;
         preparedSceneHandle = scene.handle;
+        bool returnedFromArcade = previousSceneWasArcade;
+        previousSceneWasArcade = GameData.IsArcadeScene(scene);
         if (hasPendingDelayedSave) FlushPendingSave();
         if (restoreSceneRoutine != null) StopCoroutine(restoreSceneRoutine);
         restoreSceneRoutine = null;
@@ -945,6 +967,19 @@ public partial class VillageManagement : MonoBehaviour
         EnsureDebugProxy();
         StartDebugProxyAttachRoutine();
         ScheduleRestoreSceneState(scene);
+        StartCoroutine(StartVillageTrainDeferred(scene, returnedFromArcade));
+    }
+
+    private System.Collections.IEnumerator StartVillageTrainDeferred(Scene scene, bool returnedFromArcade)
+    {
+        yield return null;
+        if (!scene.isLoaded || scene != SceneManager.GetActiveScene()) yield break;
+
+        if (!VillageTrainArrival.PrepareScene(scene, villageTrainPrefab, this, returnedFromArcade || HasPendingArcadeRewards))
+        {
+            Debug.LogWarning("Village TRAIN: Village 씬의 start, station, end 오브젝트와 열차 프리팹을 확인하세요.", this);
+            ClaimArcadeResults();
+        }
     }
 
     private bool ContainsVillageSystems(Scene scene)
@@ -1470,6 +1505,8 @@ public partial class VillageManagement : MonoBehaviour
             : Mathf.Clamp(saveData.selectedArcadePlayerType, 1, 5);
         saveData.currentOxygen = Mathf.Clamp(saveData.currentOxygen, 0, saveData.oxygenCapacity);
         saveData.currentEnergy = Mathf.Clamp(saveData.currentEnergy, 0, saveData.energyCapacity);
+        saveData.pendingArcadeOxygen = Mathf.Max(0, saveData.pendingArcadeOxygen);
+        saveData.pendingArcadeEnergy = Mathf.Max(0, saveData.pendingArcadeEnergy);
         saveData.emergencyDifficulty = Mathf.Clamp(saveData.emergencyDifficulty, 1, 26);
 
         if (saveData.buildings == null)

@@ -1085,6 +1085,77 @@ public sealed class SpeedPhasesTests
     }
 
     [UnityTest]
+    public IEnumerator SpeedStartAndSpeedJumpUseTheAuthoredColliderDuringThePhase()
+    {
+        Player hero = MakePlayer(out _);
+        Collider2D normal = hero.GetComponent<Collider2D>();
+        CapsuleCollider2D speed = hero.transform.Find("speed collider").GetComponent<CapsuleCollider2D>();
+        Assert.AreEqual(CapsuleDirection2D.Horizontal, speed.direction);
+        Assert.IsTrue(normal.enabled);
+        Assert.IsFalse(speed.enabled);
+        var active = typeof(Player).GetField("bodyCollider", Private);
+        var findPlayer = typeof(Player).GetMethod("FindByBodyCollider", BindingFlags.Static | BindingFlags.NonPublic);
+
+        foreach (string state in new[] { "Base Speed Start", "Base Speed" })
+        {
+            hero.anim.Play(state, 0, 0f);
+            hero.anim.Update(0f);
+            Play(hero, "LateUpdate");
+            Assert.IsTrue(normal.enabled, "The normal collider stays active outside the phase: " + state);
+            Assert.IsFalse(speed.enabled, state);
+        }
+
+        Begin();
+        RawPlay(hero, "ChangeAnimation", "Jump");
+        Assert.IsTrue(hero.anim.GetCurrentAnimatorStateInfo(0).IsName("Base Speed Start"));
+        typeof(Player).GetMethod("LateUpdate", Private).Invoke(hero, null);
+        Assert.IsTrue(speed.enabled, "The Speed Start animation must activate the collider before the jump begins.");
+        Assert.IsFalse(normal.enabled);
+        FinishSpeedTransition(hero);
+        typeof(Player).GetMethod("LateUpdate", Private).Invoke(hero, null);
+        Assert.IsTrue(speed.enabled, "The speed collider stays active through the transition into the jump.");
+
+        foreach (string state in new[] { "Base Walk", "Base Jump", "Base Flyattack", "Base Attack" })
+        {
+            hero.anim.Play(state, 0, 0f);
+            hero.anim.Update(0f);
+            Play(hero, "LateUpdate");
+            Assert.IsTrue(normal.enabled, state);
+            Assert.IsFalse(speed.enabled, state);
+        }
+
+        foreach (string state in new[] { "Base Speed Start", "Base Speed", "Base Speed Up", "Base Speed Down" })
+        {
+            hero.anim.Play(state, 0, 0f);
+            hero.anim.Update(0f);
+            Play(hero, "LateUpdate");
+            Assert.IsFalse(normal.enabled, state);
+            Assert.IsTrue(speed.enabled, state);
+            Assert.AreSame(speed, active.GetValue(hero));
+            Assert.AreSame(hero, findPlayer.Invoke(null, new object[] { speed }));
+            Assert.IsNull(findPlayer.Invoke(null, new object[] { normal }));
+        }
+
+        hero.anim.Play("Base Walk", 0, 0f);
+        hero.anim.Update(0f);
+        Play(hero, "LateUpdate");
+        Assert.IsTrue(normal.enabled);
+        Assert.IsFalse(speed.enabled);
+        Assert.AreSame(normal, active.GetValue(hero));
+        Assert.AreSame(hero, findPlayer.Invoke(null, new object[] { normal }));
+
+        hero.anim.Play("Base Speed Start", 0, 0f);
+        hero.anim.Update(0f);
+        Play(hero, "LateUpdate");
+        Assert.IsTrue(speed.enabled);
+        manager.ResetState();
+        Play(hero, "LateUpdate");
+        Assert.IsTrue(normal.enabled);
+        Assert.IsFalse(speed.enabled);
+        yield return null;
+    }
+
+    [UnityTest]
     public IEnumerator SpeedVisualKeepsJumpGameplayStateForAllFivePlayers()
     {
         Player hero = MakePlayer(out var overrides);

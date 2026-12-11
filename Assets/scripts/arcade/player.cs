@@ -331,7 +331,12 @@ public class Player : MonoBehaviour
     private float cachedGravity = 1f;
     private float currentWalkAnimSpeed = 1f;
     private SpriteRenderer sr;
+    private Collider2D normalBodyCollider;
     private Collider2D bodyCollider;
+    private bool speedColliderObjectStartsInactive;
+    [SerializeField, Tooltip("스피드 점프 전용 콜라이더. 비워 두면 speed collider라는 자식에서 찾습니다.")]
+    private Collider2D speedCollider;
+    internal Collider2D BodyCollider => bodyCollider != null ? bodyCollider : GetComponent<Collider2D>();
     private PlayerAnimOverride animOverride;
     private RigidbodyConstraints2D p3AttackOriginalConstraints;
     private bool p3AttackPhysicsLocked = false;
@@ -406,7 +411,7 @@ public class Player : MonoBehaviour
             rb.interpolation = RigidbodyInterpolation2D.Interpolate;
         if (!anim) anim = GetComponent<Animator>();
         sr = GetComponent<SpriteRenderer>();
-        bodyCollider = GetComponent<Collider2D>();
+        InitializeBodyColliders();
         animOverride = GetComponent<PlayerAnimOverride>();
         cachedGravity = rb.gravityScale;
         currentWalkAnimSpeed = baseWalkAnimSpeed;
@@ -539,6 +544,7 @@ public class Player : MonoBehaviour
 
     protected virtual void LateUpdate()
     {
+        SyncSpeedJumpCollider();
         normalJumpParticles.DeactivateIfFinished();
         rageJumpParticles.DeactivateIfFinished();
         speedJumpParticles.DeactivateIfFinished();
@@ -742,6 +748,7 @@ public class Player : MonoBehaviour
 
     private void ResetSpeedPhasePresentation()
     {
+        SetSpeedJumpColliderActive(false);
         HideSonicBoom();
         speedPhaseTransition = SpeedPhaseTransition.None;
         observedSpeedPhaseActive = false;
@@ -772,6 +779,75 @@ public class Player : MonoBehaviour
     private static bool IsSpeedAirState(AnimatorStateInfo state)
     {
         return state.IsName("Base Speed") || state.IsName("Base Speed Up") || state.IsName("Base Speed Down");
+    }
+
+    private void InitializeBodyColliders()
+    {
+        if (speedCollider != null && !speedCollider.transform.IsChildOf(transform))
+            speedCollider = null;
+        foreach (Collider2D candidate in GetComponents<Collider2D>())
+        {
+            if (candidate == speedCollider) continue;
+            normalBodyCollider = candidate;
+            break;
+        }
+        bodyCollider = normalBodyCollider;
+        if (!UsesArcadeSystems || normalBodyCollider == null) return;
+
+        Collider2D namedSpeedCollider = null;
+        foreach (Collider2D candidate in GetComponentsInChildren<Collider2D>(true))
+        {
+            if (candidate == normalBodyCollider) continue;
+            string name = candidate.name.Replace(" ", "").Replace("_", "").Replace("-", "");
+            if (!string.Equals(name, "speedcollider", System.StringComparison.OrdinalIgnoreCase)) continue;
+            candidate.enabled = false;
+            namedSpeedCollider = candidate;
+        }
+
+        if (speedCollider == null) speedCollider = namedSpeedCollider;
+        if (speedCollider == null) return;
+        speedColliderObjectStartsInactive = !speedCollider.gameObject.activeSelf;
+        speedCollider.gameObject.tag = gameObject.tag;
+        speedCollider.isTrigger = normalBodyCollider.isTrigger;
+        speedCollider.enabled = false;
+    }
+
+    internal static Player FindByBodyCollider(Collider2D collider)
+    {
+        if (collider == null) return null;
+        Player player = collider.GetComponent<Player>() ?? collider.GetComponentInParent<Player>();
+        if (player == null) return null;
+        if (player.bodyCollider == null) return collider.gameObject == player.gameObject ? player : null;
+        return player.bodyCollider == collider ? player : null;
+    }
+
+    private void SyncSpeedJumpCollider()
+    {
+        if (speedCollider == null) return;
+        bool useSpeed = false;
+        if (CanUseSpeedPhaseJumpAnimation && CanPresentSpeedPhaseTransition && anim != null &&
+            anim.isActiveAndEnabled && anim.runtimeAnimatorController != null)
+        {
+            AnimatorStateInfo state = anim.IsInTransition(0)
+                ? anim.GetNextAnimatorStateInfo(0) : anim.GetCurrentAnimatorStateInfo(0);
+            useSpeed = state.IsName("Base Speed Start") || IsSpeedAirState(state);
+        }
+        SetSpeedJumpColliderActive(useSpeed);
+    }
+
+    private void SetSpeedJumpColliderActive(bool useSpeed)
+    {
+        if (speedCollider == null || normalBodyCollider == null || bodyCollider == null) return;
+        Collider2D next = useSpeed ? speedCollider : normalBodyCollider;
+        if (bodyCollider == next) return;
+
+        if (useSpeed && speedColliderObjectStartsInactive) speedCollider.gameObject.SetActive(true);
+        if (useSpeed && !speedCollider.gameObject.activeInHierarchy) return;
+        bool wasEnabled = bodyCollider.enabled;
+        bodyCollider.enabled = false;
+        bodyCollider = next;
+        bodyCollider.enabled = wasEnabled;
+        if (!useSpeed && speedColliderObjectStartsInactive) speedCollider.gameObject.SetActive(false);
     }
 
     private void UpdateSpeedAirAnimation()
@@ -3032,8 +3108,8 @@ public class Player : MonoBehaviour
 
         rb.simulated = false;
 
-        var col = GetComponent<Collider2D>();
-        if (col) col.enabled = false;
+        SetSpeedJumpColliderActive(false);
+        if (bodyCollider != null) bodyCollider.enabled = false;
 
         deathSlideRoutine = StartCoroutine(SlideToDeathY());
     }
@@ -3728,8 +3804,8 @@ public class Player : MonoBehaviour
         jumpObstacleJumpLockUntil = -1f;
 
         rb.simulated = true;
-        var col = GetComponent<Collider2D>();
-        if (col) col.enabled = true;
+        Collider2D col = BodyCollider;
+        if (col != null) col.enabled = true;
         if (sr != null) sr.enabled = true;
 
         rb.gravityScale = cachedGravity;
@@ -3863,6 +3939,7 @@ public class Player : MonoBehaviour
 
     private void PrepareForMachineGunTransfer()
     {
+        SetSpeedJumpColliderActive(false);
         StopGroundedAttackRoutine();
         StopLandingRoutine();
         StopRageRangedGroundAttackTimer();
@@ -3931,6 +4008,7 @@ public class Player : MonoBehaviour
     private IEnumerator CoPlaySpawnIntro()
     {
         isSpawnIntroActive = true;
+        SetSpeedJumpColliderActive(false);
 
         Collider2D col = bodyCollider != null ? bodyCollider : GetComponent<Collider2D>();
         if (rb != null)

@@ -90,8 +90,9 @@ public class Turret : BaseTurret
         UpdateFiringState();
     }
 
-    private void OnDisable()
+    protected override void OnDisable()
     {
+        base.OnDisable();
         if (firingRoutine != null)
         {
             StopCoroutine(firingRoutine);

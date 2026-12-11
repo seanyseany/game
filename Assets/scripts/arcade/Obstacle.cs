@@ -122,7 +122,7 @@ public class Obstacle : MonoBehaviour, IReinitializeOnEnable
         if (TryHandleBombHit(other))
             return;
 
-        Player player = other.GetComponent<Player>();
+        Player player = Player.FindByBodyCollider(other);
         if (player != null)
         {
             if (player.IsRageModeActive())
@@ -142,7 +142,7 @@ public class Obstacle : MonoBehaviour, IReinitializeOnEnable
         if (!CanReactToHit())
             return;
 
-        Player player = colInfo.gameObject.GetComponent<Player>();
+        Player player = Player.FindByBodyCollider(colInfo.collider);
         if (player != null && player.IsRageModeActive())
             Die();
     }
