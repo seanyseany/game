@@ -13,11 +13,13 @@ namespace Tycoon
         private Sprite question;
         private float scale = 1f;
         private bool useUi;
+        private bool compact;
         private readonly Sprite[] configuredDigits = new Sprite[10];
         private bool configured;
         public string Value { get; private set; } = string.Empty;
 
-        public static GameObject Create(Transform anchor, Sprite[] digits, float scale, Sprite slash = null, Sprite question = null)
+        public static GameObject Create(Transform anchor, Sprite[] digits, float scale, Sprite slash = null,
+            Sprite question = null, bool compact = false)
         {
             bool ui = anchor.GetComponentInParent<Canvas>() != null;
             var root = ui ? new GameObject("NumberSprites", typeof(RectTransform)) : new GameObject("NumberSprites");
@@ -30,6 +32,7 @@ namespace Tycoon
             var label = root.AddComponent<SpriteNumberLabel>();
             label.hideFlags = HideFlags.HideInInspector;
             label.useUi = ui;
+            label.compact = compact;
             label.Configure(digits, scale, slash, question);
             return root;
         }
@@ -81,7 +84,7 @@ namespace Tycoon
 
         private float CellWidth(char character, float digitWidth)
         {
-            return character >= '0' && character <= '9' ? digitWidth : Width(character);
+            return !compact && character >= '0' && character <= '9' ? digitWidth : Width(character);
         }
 
         private void Rebuild()
@@ -90,10 +93,13 @@ namespace Tycoon
             for (int i = transform.childCount - 1; i >= 0; i--)
                 DeliveryView.Remove(transform.GetChild(i).gameObject);
             float height = (useUi ? 40f : 0.45f) * scale;
-            float gap = height * 0.08f;
-            // Use every registered digit so changing 111 to 000 cannot change the spacing.
+            float gap = height * (compact ? 0.02f : 0.08f);
             float digitWidth = 0f;
-            for (char digit = '0'; digit <= '9'; digit++) digitWidth = Mathf.Max(digitWidth, Width(digit));
+            if (!compact)
+            {
+                // Keep the width stable when values change in fixed-width labels.
+                for (char digit = '0'; digit <= '9'; digit++) digitWidth = Mathf.Max(digitWidth, Width(digit));
+            }
             float width = Mathf.Max(0, Value.Length - 1) * gap;
             foreach (char character in Value) width += CellWidth(character, digitWidth) * height;
             float x = -width * 0.5f;

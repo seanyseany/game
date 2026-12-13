@@ -83,6 +83,7 @@ namespace Tycoon
         [SerializeField] private Block[] blocks = new Block[BlockCount];
         [SerializeField] private Sprite[] priceDigits;
         [SerializeField, Min(0.01f)] private float priceDigitScale = 0.65f;
+        [SerializeField] private Transform totalCheckPosition;
 
         [Header("카드")]
         [SerializeField] private GameObject itemCardPrefab;
@@ -129,6 +130,8 @@ namespace Tycoon
         private Card draggedCard;
         private bool ready;
         private int spinningBlocks;
+        private long totalEnergySpent;
+        private SpriteNumberLabel totalCheckLabel;
         private bool fullSpinInProgress;
         private bool boxRaised;
         private bool packing;
@@ -152,6 +155,12 @@ namespace Tycoon
 
             DeliveryView.BindScaledRelease(handle, this, () => TrySpin(-1));
             CreatePrice(handlePricePosition, handleEnergyPrice);
+            if (totalCheckPosition != null)
+            {
+                totalCheckLabel = SpriteNumberLabel.Create(totalCheckPosition, priceDigits, priceDigitScale, compact: true)
+                    .GetComponent<SpriteNumberLabel>();
+                SetTotalEnergySpent(0);
+            }
             for (int i = 0; i < blocks.Length; i++)
             {
                 int index = i;
@@ -199,6 +208,7 @@ namespace Tycoon
             DeliveryRuntime.Current?.CancelDrag(this);
             StopAllCoroutines();
             ClearPackingViews();
+            if (packing && Array.TrueForAll(blocks, block => block.item == null)) SetTotalEnergySpent(0);
             matchGlowRoutine = null;
             matchGlowMask = alternateGlowMask = 0;
             foreach (Block block in blocks) block.glow?.Hide();
@@ -244,7 +254,11 @@ namespace Tycoon
 
             VillageManagement village = VillageManagement.Instance;
             int cost = useHandle ? handleEnergyPrice : downEnergyPrice;
-            if (cost > 0 && (village == null || !village.TrySpendEnergy(cost))) return false;
+            if (cost > 0)
+            {
+                if (village == null || !village.TrySpendEnergy(cost)) return false;
+                SetTotalEnergySpent(totalEnergySpent + cost);
+            }
 
             spinningBlocks |= selection;
             fullSpinInProgress = useHandle;
@@ -665,6 +679,7 @@ namespace Tycoon
                 yield return null;
             }
             ClearPackingViews();
+            SetTotalEnergySpent(0);
 
             const float shrinkSeconds = 0.22f;
             for (float elapsed = 0f; elapsed < shrinkSeconds; elapsed += Time.unscaledDeltaTime)
@@ -894,6 +909,12 @@ namespace Tycoon
         }
 
         private void ResetBackground() => boxBackground.position = boxBackgroundStart.position;
+
+        private void SetTotalEnergySpent(long value)
+        {
+            totalEnergySpent = value;
+            if (totalCheckLabel != null) totalCheckLabel.SetValue(value.ToString());
+        }
 
         private SpriteNumberLabel CreatePrice(Transform position, int value)
         {
