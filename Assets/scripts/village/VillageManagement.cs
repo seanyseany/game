@@ -343,7 +343,10 @@ public partial class VillageManagement : MonoBehaviour
         return saveData.boxInventories?.Find(state => state != null && state.inventoryId == inventoryId);
     }
 
-    public void SaveBoxInventory(string inventoryId, IReadOnlyList<Tycoon.SavedBoxOrder> orders)
+    public void SaveBoxInventory(string inventoryId, IReadOnlyList<Tycoon.SavedBoxOrder> orders) =>
+        SaveBoxInventory(inventoryId, orders, 0);
+
+    internal void SaveBoxInventory(string inventoryId, IReadOnlyList<Tycoon.SavedBoxOrder> orders, long oxygenBonus)
     {
         if (string.IsNullOrEmpty(inventoryId)) return;
         if (saveData.boxInventories == null) saveData.boxInventories = new List<Tycoon.BoxInventoryState>();
@@ -353,7 +356,11 @@ public partial class VillageManagement : MonoBehaviour
             if (order != null && order.IsValid && ids.Add(order.id)) state.boxes.Add(order.Copy());
         saveData.boxInventories.RemoveAll(existing => existing == null || existing.inventoryId == inventoryId);
         saveData.boxInventories.Add(state);
+        int previousOxygen = saveData.currentOxygen;
+        if (oxygenBonus > 0)
+            saveData.currentOxygen = OxygenBalanceAfter(oxygenBonus);
         SaveAndBroadcast(SaveMode.Immediate);
+        if (saveData.currentOxygen != previousOxygen) BroadcastResource(ResourceType.Oxygen);
     }
 
     public void CompleteSavedBoxDelivery(string inventoryId, string orderId)
@@ -499,7 +506,7 @@ public partial class VillageManagement : MonoBehaviour
     {
         if (!HasPendingArcadeRewards) return;
 
-        saveData.currentOxygen = (int)Math.Min(saveData.oxygenCapacity, (long)saveData.currentOxygen + saveData.pendingArcadeOxygen);
+        saveData.currentOxygen = OxygenBalanceAfter(saveData.pendingArcadeOxygen);
         saveData.currentEnergy = (int)Math.Min(saveData.energyCapacity, (long)saveData.currentEnergy + saveData.pendingArcadeEnergy);
         saveData.pendingArcadeOxygen = 0;
         saveData.pendingArcadeEnergy = 0;
@@ -509,7 +516,13 @@ public partial class VillageManagement : MonoBehaviour
 
     public void AddOxygen(int amount)
     {
-        SetCurrentOxygen(saveData.currentOxygen + amount);
+        SetCurrentOxygen(OxygenBalanceAfter(amount));
+    }
+
+    private int OxygenBalanceAfter(long change)
+    {
+        long current = saveData.currentOxygen;
+        return (int)(current + Math.Clamp(change, -current, int.MaxValue - current));
     }
 
     public bool TrySpendOxygen(int amount)
@@ -524,7 +537,7 @@ public partial class VillageManagement : MonoBehaviour
 
     public void SetCurrentOxygen(int value)
     {
-        int clamped = Mathf.Clamp(value, 0, saveData.oxygenCapacity);
+        int clamped = Mathf.Max(0, value);
         if (saveData.currentOxygen == clamped)
             return;
 
@@ -540,11 +553,13 @@ public partial class VillageManagement : MonoBehaviour
         if (saveData.oxygenCapacity == nextCapacity)
             return;
 
-        float fillRatio = previousCapacity > 0 ? (float)saveData.currentOxygen / previousCapacity : 0f;
+        // Capacity sets the tank's visual fill scale. The stored balance may exceed it.
+        if (keepFillRatio)
+        {
+            double scaled = (double)saveData.currentOxygen * nextCapacity / previousCapacity;
+            saveData.currentOxygen = (int)Math.Clamp(Math.Round(scaled), 0d, int.MaxValue);
+        }
         saveData.oxygenCapacity = nextCapacity;
-        saveData.currentOxygen = keepFillRatio
-            ? Mathf.Clamp(Mathf.RoundToInt(saveData.oxygenCapacity * fillRatio), 0, saveData.oxygenCapacity)
-            : Mathf.Clamp(saveData.currentOxygen, 0, saveData.oxygenCapacity);
 
         BroadcastResource(ResourceType.Oxygen);
         SaveAndBroadcast(SaveMode.Immediate);
@@ -977,7 +992,7 @@ public partial class VillageManagement : MonoBehaviour
 
         if (!VillageTrainArrival.PrepareScene(scene, villageTrainPrefab, this, returnedFromArcade || HasPendingArcadeRewards))
         {
-            Debug.LogWarning("Village TRAIN: Village 씬의 start, station, end 오브젝트와 열차 프리팹을 확인하세요.", this);
+            Debug.LogWarning("Village TRAIN: Village 씬의 station, end 오브젝트와 열차 프리팹을 확인하세요.", this);
             ClaimArcadeResults();
         }
     }
@@ -1503,7 +1518,7 @@ public partial class VillageManagement : MonoBehaviour
         saveData.selectedArcadePlayerType = saveData.selectedArcadePlayerType <= 0
             ? -1
             : Mathf.Clamp(saveData.selectedArcadePlayerType, 1, 5);
-        saveData.currentOxygen = Mathf.Clamp(saveData.currentOxygen, 0, saveData.oxygenCapacity);
+        saveData.currentOxygen = Mathf.Max(0, saveData.currentOxygen);
         saveData.currentEnergy = Mathf.Clamp(saveData.currentEnergy, 0, saveData.energyCapacity);
         saveData.pendingArcadeOxygen = Mathf.Max(0, saveData.pendingArcadeOxygen);
         saveData.pendingArcadeEnergy = Mathf.Max(0, saveData.pendingArcadeEnergy);

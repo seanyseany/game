@@ -13,6 +13,8 @@ GameObject:
   - component: {fileID: 7580263786196072345}
   - component: {fileID: 1026866349598720913}
   - component: {fileID: 5871899532553486066}
+  - component: {fileID: 6752982288300579271}
+  - component: {fileID: 6501792024296897814}
   m_Layer: 0
   m_Name: rage1Smoke
   m_TagString: Smoke
@@ -29,8 +31,8 @@ Transform:
   m_GameObject: {fileID: 737927710300829522}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -1.669, y: 0.2196, z: 0}
-  m_LocalScale: {x: 1.2948339, y: 1.3819008, z: 1}
+  m_LocalPosition: {x: -1.669, y: 0.7973, z: 0}
+  m_LocalScale: {x: 1.2948339, y: 1.5416485, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 0}
@@ -82,7 +84,7 @@ SpriteRenderer:
   m_SortingLayerID: 0
   m_SortingLayer: 0
   m_SortingOrder: 0
-  m_Sprite: {fileID: 7754302916630991297, guid: ce5b6e4b80e234b37915bb86830ba0fb, type: 3}
+  m_Sprite: {fileID: 2449785575297057578, guid: 858357f64e26c48c3a3fa13d6c5ae585, type: 3}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_FlipX: 0
   m_FlipY: 0
@@ -131,8 +133,8 @@ MonoBehaviour:
   lifetime: 0.6
   usePool: 1
   poolTag: p1ragesmoke
---- !u!68 &5871899532553486066
-EdgeCollider2D:
+--- !u!60 &5871899532553486066
+PolygonCollider2D:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
@@ -161,25 +163,79 @@ EdgeCollider2D:
   m_CallbackLayers:
     serializedVersion: 2
     m_Bits: 4294967295
-  m_IsTrigger: 0
+  m_IsTrigger: 1
   m_UsedByEffector: 0
   m_CompositeOperation: 0
   m_CompositeOrder: 0
   m_Offset: {x: 0, y: 0}
-  m_EdgeRadius: 0
+  m_SpriteTilingProperty:
+    border: {x: 0, y: 0, z: 0, w: 0}
+    pivot: {x: 0.2, y: 0.445}
+    oldSize: {x: 18, y: 8.13}
+    newSize: {x: 8.24, y: 3.6}
+    adaptiveTilingThreshold: 0.5
+    drawMode: 0
+    adaptiveTiling: 0
+  m_AutoTiling: 0
   m_Points:
-  - {x: 9.464757, y: -0.35074803}
-  - {x: 9.1325655, y: 3.066433}
-  - {x: 8.471115, y: 4.1562138}
-  - {x: 8.166463, y: 2.3745522}
-  - {x: 7.155316, y: 0.79708254}
-  - {x: 5.640564, y: 0.42619962}
-  - {x: 5.148971, y: 1.8724684}
-  - {x: 3.5131497, y: 0.43044472}
-  - {x: 2.105106, y: 1.29354}
-  - {x: 1.2057347, y: -0.121889174}
-  - {x: 9.551324, y: -0.19544488}
-  m_AdjacentStartPoint: {x: 0, y: 0}
-  m_AdjacentEndPoint: {x: 0, y: 0}
-  m_UseAdjacentStartPoint: 0
-  m_UseAdjacentEndPoint: 0
+    m_Paths:
+    - - {x: 9.464757, y: -0.35074803}
+      - {x: 9.551324, y: -0.19544488}
+      - {x: 9.1325655, y: 3.066433}
+      - {x: 8.525392, y: 4.5630674}
+      - {x: 8.166463, y: 2.3745522}
+      - {x: 7.664513, y: 1.2073342}
+      - {x: 7.155316, y: 0.79708254}
+      - {x: 5.640564, y: 0.42619962}
+      - {x: 5.1644435, y: 2.2204146}
+      - {x: 4.104539, y: 0.65766454}
+      - {x: 2.8256488, y: 0.3965402}
+      - {x: 2.2125635, y: 1.6258062}
+      - {x: 1.2057347, y: -0.121889174}
+  m_UseDelaunayMesh: 0
+--- !u!50 &6752982288300579271
+Rigidbody2D:
+  serializedVersion: 5
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 737927710300829522}
+  m_BodyType: 1
+  m_Simulated: 1
+  m_UseFullKinematicContacts: 0
+  m_UseAutoMass: 0
+  m_Mass: 1
+  m_LinearDamping: 0
+  m_AngularDamping: 0.05
+  m_GravityScale: 0
+  m_Material: {fileID: 0}
+  m_IncludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_ExcludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_Interpolate: 0
+  m_SleepingMode: 1
+  m_CollisionDetection: 0
+  m_Constraints: 0
+--- !u!114 &6501792024296897814
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 737927710300829522}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 716f8e158b91841e6bf143cec2a36490, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  damage: 1
+  lifeTime: 0.2
+  Owner: {fileID: 0}
+  usePool: 1
+  poolTag: p1ragesmoke
+  autoDespawnOnEnable: 1
+  disableColliderOnLifetimeEnd: 1

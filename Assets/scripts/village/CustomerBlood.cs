@@ -13,6 +13,7 @@ public class CustomerBlood : MonoBehaviour
     private const float SatisfactionEmojiFadeDuration = 0.5f;
     private const float SurpriseDuration = 0.15f;
     private const int MinimumEmojiSortingOrder = 400;
+    private const int MutantSortingOrder = 199;
 
     private static readonly System.Collections.Generic.HashSet<CustomerBlood> ActiveCustomers =
         new System.Collections.Generic.HashSet<CustomerBlood>();
@@ -54,8 +55,16 @@ public class CustomerBlood : MonoBehaviour
     [SerializeField, Tooltip("손님 클릭/터치 시 생성할 BloodCustomer 이모지입니다. 표시 시간은 프리팹의 Arcade Popup 설정을 따릅니다.")]
     private GameObject clickEmojiPrefab;
 
+    [Header("Mutant")]
+    [SerializeField] private bool mutant;
+    [SerializeField] private Sprite mutantSprite;
+    [SerializeField] private bool mutantDestroy = true;
+    [SerializeField] private Sprite[] mutantDestroySprites;
+    [SerializeField, Min(0.01f)] private float mutantDestroyFrameSeconds = 0.08f;
+
     private Rigidbody2D body;
     private SortingGroup sortingGroup;
+    private bool defaultSortAtRoot;
     private Coroutine lifeRoutine;
     private Coroutine moveRoutine;
     private Coroutine satisfactionEmojiRoutine;
@@ -106,10 +115,20 @@ public class CustomerBlood : MonoBehaviour
     private Transform activeMoveTargetTransform;
     private Vector3 activeMoveTargetPosition;
     private Collider2D bodyCollider;
+    private Lift transportLift;
+    private bool isCarried;
+    private bool usesCarriedMutantPhysics;
+    private RigidbodyType2D bodyTypeBeforeRide;
+    private RigidbodyInterpolation2D interpolationBeforeRide;
     private SpriteRenderer[] allSpriteRenderers;
+    private bool spawnedAsMutant;
+    private bool mutantRevealed;
+    private bool mutantBeingDestroyed;
     public string SpawnEntryId => spawnEntryId;
     public CustomerBlood SourcePrefab => sourcePrefab;
     public float ReceiveItemSpawnDelay => receiveItemSpawnDelay;
+    public bool IsMutant => mutant || spawnedAsMutant;
+    internal Sprite MutantSprite => mutantSprite;
     private bool IsShowingTradeSprite => transitioningToCarry && spriteRenderer != null && receiveItemSprite != null;
     private bool HasSurpriseFeedback => surpriseSprite != null || clickEmojiPrefab != null;
     private float TripTime => Time.time - surpriseWalkPauseTime;
@@ -144,13 +163,15 @@ public class CustomerBlood : MonoBehaviour
     private void OnDisable()
     {
         ActiveCustomers.Remove(this);
+        CancelLiftTransport();
+        if (ownerEntranceManagement != null) ownerEntranceManagement.NotifyCustomerDespawned(this);
         ClearSatisfactionEmoji();
         ClearSurprise();
     }
 
     private void Update()
     {
-        if (!HasSurpriseFeedback || Input.touchCount >= 2 || Tycoon.DeliveryRuntime.BlocksWorldInput) return;
+        if (mutantBeingDestroyed || !HasSurpriseFeedback || Input.touchCount >= 2 || Tycoon.DeliveryRuntime.BlocksWorldInput) return;
 
         int touchCount = Input.touchCount;
         for (int i = 0; i < touchCount; i++)
@@ -164,7 +185,7 @@ public class CustomerBlood : MonoBehaviour
 
     private void TryShowSurpriseAtScreenPoint(Vector2 screenPoint)
     {
-        if (!isActiveAndEnabled || !HasSurpriseFeedback ||
+        if (!isActiveAndEnabled || mutantBeingDestroyed || !HasSurpriseFeedback ||
             Tycoon.DeliveryRuntime.BlocksWorldInput || Tycoon.DeliveryPointer.FindUiTarget(screenPoint) != null)
             return;
 
@@ -182,7 +203,7 @@ public class CustomerBlood : MonoBehaviour
 
     private void PlaySurprise()
     {
-        if (surpriseRoutine == null && spriteRenderer != null) normalSprite = spriteRenderer.sprite;
+        if (!mutantRevealed && surpriseRoutine == null && spriteRenderer != null) normalSprite = spriteRenderer.sprite;
         if (surpriseRoutine != null) StopCoroutine(surpriseRoutine);
         surpriseRoutine = StartCoroutine(SurpriseRoutine());
         ShowClickEmoji();
@@ -212,7 +233,7 @@ public class CustomerBlood : MonoBehaviour
 
     private bool OverlapsScreenPoint(Vector2 screenPoint, Camera cameraRef)
     {
-        if (bodyCollider == null || !bodyCollider.enabled) return false;
+        if (isCarried || bodyCollider == null || !bodyCollider.enabled) return false;
 
         Vector3 worldPoint = cameraRef.ScreenToWorldPoint(new Vector3(screenPoint.x, screenPoint.y,
             Mathf.Abs(cameraRef.transform.position.z - transform.position.z)));
@@ -221,7 +242,7 @@ public class CustomerBlood : MonoBehaviour
 
     private IEnumerator SurpriseRoutine()
     {
-        if (spriteRenderer != null && surpriseSprite != null) spriteRenderer.sprite = surpriseSprite;
+        if (!mutantRevealed && spriteRenderer != null && surpriseSprite != null) spriteRenderer.sprite = surpriseSprite;
         ResetWalkStretch();
         if (body != null)
         {
@@ -230,7 +251,7 @@ public class CustomerBlood : MonoBehaviour
         }
         yield return new WaitForSeconds(SurpriseDuration);
         surpriseRoutine = null;
-        if (spriteRenderer != null) spriteRenderer.sprite = normalSprite;
+        RestoreSurpriseSprite();
     }
 
     private bool TryPauseWalkingForSurprise()
@@ -249,7 +270,13 @@ public class CustomerBlood : MonoBehaviour
         if (surpriseRoutine == null) return;
         StopCoroutine(surpriseRoutine);
         surpriseRoutine = null;
-        if (spriteRenderer != null) spriteRenderer.sprite = normalSprite;
+        RestoreSurpriseSprite();
+    }
+
+    private void RestoreSurpriseSprite()
+    {
+        if (spriteRenderer != null)
+            spriteRenderer.sprite = mutantRevealed && mutantSprite != null ? mutantSprite : normalSprite;
     }
 
     private void ShowClickEmoji()
@@ -376,9 +403,13 @@ public class CustomerBlood : MonoBehaviour
         Way way,
         Path path,
         CustomerBlood prefabSource,
-        int selectedRouteSequenceIndex)
+        int selectedRouteSequenceIndex,
+        bool forceMutant = false,
+        Vector3? spawnWorldPosition = null,
+        int spawnRouteNodeIndex = -1)
     {
         ResetState();
+        spawnedAsMutant = forceMutant;
 
         spawnEntryId = entryId;
         ownerEntranceManagement = entranceManagement;
@@ -387,19 +418,21 @@ public class CustomerBlood : MonoBehaviour
         currentPath = path;
         sourcePrefab = prefabSource;
         routeSequenceIndex = selectedRouteSequenceIndex;
-        targetBuilding = path != null ? path.Building : null;
+        currentRouteNodeIndex = spawnRouteNodeIndex;
+        targetBuilding = !IsMutant && path != null ? path.Building : null;
         hasVisitedSpecialBuildingThisTrip = false;
         liftUseCountThisTrip = 0;
         lastUsedLiftThisTrip = null;
         spawnedAtTime = Time.time;
         enteredSpecialBuildingPath = null;
 
-        Vector3 spawnPosition = entrance != null ? entrance.SpawnWorldPosition : transform.position;
+        Vector3 spawnPosition = spawnWorldPosition ?? (entrance != null ? entrance.SpawnWorldPosition : transform.position);
         transform.SetParent(null, true);
 
         transform.position = WithFixedZ(spawnPosition);
         if (body != null)
             body.position = transform.position;
+        UpdateSortingOrders();
 
         if (lifeRoutine != null)
             StopCoroutine(lifeRoutine);
@@ -407,9 +440,56 @@ public class CustomerBlood : MonoBehaviour
         lifeRoutine = StartCoroutine(LifeCycleRoutine());
     }
 
+    internal bool RevealMutant()
+    {
+        if (!IsMutant || !isActiveAndEnabled || mutantRevealed) return false;
+        mutantRevealed = true;
+        ApplyVisualState(VisualState.Walking);
+        return true;
+    }
+
+    internal bool TryDestroyMutant()
+    {
+        if (!IsMutant || !mutantRevealed || mutantBeingDestroyed || !isActiveAndEnabled ||
+            bodyCollider == null || !bodyCollider.enabled)
+            return false;
+
+        mutantBeingDestroyed = true;
+        ClearSurprise();
+        StopAllCoroutines();
+        lifeRoutine = null;
+        moveRoutine = null;
+        bodyCollider.enabled = false;
+        body.linearVelocity = Vector2.zero;
+        body.simulated = false;
+        if (isCarried) transform.SetParent(null, true);
+        RestoreCarriedPhysics();
+        CancelLiftTransport();
+        ResetWalkStretch();
+        StartCoroutine(DestroyMutantRoutine());
+        return true;
+    }
+
+    private IEnumerator DestroyMutantRoutine()
+    {
+        if (mutantDestroy && spriteRenderer != null && mutantDestroySprites != null)
+        {
+            var frameDuration = new WaitForSeconds(Mathf.Max(0.01f, mutantDestroyFrameSeconds));
+            foreach (Sprite frame in mutantDestroySprites)
+            {
+                if (frame == null) continue;
+                spriteRenderer.sprite = frame;
+                yield return frameDuration;
+            }
+        }
+
+        if (ownerEntranceManagement != null) ownerEntranceManagement.RecycleCustomer(this);
+        else Destroy(gameObject);
+    }
+
     public bool IsWaitingAtCounter(Building building)
     {
-        return building != null && targetBuilding == building && waitingAtCounter && currentQueueSlot == Building.QueueSlot.Counter;
+        return !IsMutant && building != null && targetBuilding == building && waitingAtCounter && currentQueueSlot == Building.QueueSlot.Counter;
     }
 
     public bool IsReadyToReceiveAtCounter(Building building)
@@ -482,6 +562,7 @@ public class CustomerBlood : MonoBehaviour
 
     public void MoveToQueueSlot(Building building, Building.QueueSlot slot, Vector3 worldTarget)
     {
+        if (IsMutant) return;
         if (moveRoutine != null)
             StopCoroutine(moveRoutine);
 
@@ -510,6 +591,7 @@ public class CustomerBlood : MonoBehaviour
         System.Action onItemSpawned = null,
         Building purchaseBuilding = null)
     {
+        if (IsMutant) yield break;
         int routineVersion = ++purchaseReceiveRoutineVersion;
         waitingAtCounter = false;
         transitioningToCarry = true;
@@ -819,6 +901,11 @@ public class CustomerBlood : MonoBehaviour
 
     private void ResetState()
     {
+        CancelLiftTransport();
+        RestoreCarriedPhysics();
+        spawnedAsMutant = false;
+        mutantRevealed = false;
+        mutantBeingDestroyed = false;
         ClearSatisfactionEmoji();
         ClearSurprise();
         if (moveRoutine != null)
@@ -1012,8 +1099,14 @@ public class CustomerBlood : MonoBehaviour
 
     private void ApplyVisualState(VisualState state)
     {
-        if (spriteRenderer == null)
+        if (spriteRenderer == null || mutantBeingDestroyed)
             return;
+
+        if (mutantRevealed && mutantSprite != null)
+        {
+            spriteRenderer.sprite = mutantSprite;
+            return;
+        }
 
         switch (state)
         {
@@ -1067,7 +1160,8 @@ public class CustomerBlood : MonoBehaviour
                 sortingGroup.sortingLayerName = spriteRenderer.sortingLayerName;
             }
 
-            sortingGroup.sortingOrder = bodyOrder;
+            sortingGroup.sortAtRoot = IsMutant || defaultSortAtRoot;
+            sortingGroup.sortingOrder = IsMutant ? MutantSortingOrder : bodyOrder;
         }
 
         if (spriteRenderer != null)
@@ -1095,6 +1189,7 @@ public class CustomerBlood : MonoBehaviour
         if (sortingGroup == null)
             sortingGroup = gameObject.AddComponent<SortingGroup>();
 
+        defaultSortAtRoot = sortingGroup.sortAtRoot;
         if (spriteRenderer != null)
             sortingGroup.sortingLayerID = spriteRenderer.sortingLayerID;
     }
@@ -1112,7 +1207,7 @@ public class CustomerBlood : MonoBehaviour
         targetPoint = WithFixedZ(targetPoint);
         liftTravelEndedWithDespawn = false;
 
-        if (!purchaseFinished &&
+        if (!IsMutant && !purchaseFinished &&
             !transitioningToCarry &&
             !purchaseSequenceRunning &&
             TryChoosePurchaseTargetAlongSegment(segmentStart, targetPoint, out Building building, out Path path, out Vector3 branchPoint))
@@ -1520,15 +1615,24 @@ public class CustomerBlood : MonoBehaviour
         ClearSurprise();
         ClearActiveMoveTarget();
         waitingAtCounter = false;
+        isCarried = true;
 
         if (body != null)
         {
             body.linearVelocity = Vector2.zero;
-            body.simulated = false;
+            body.simulated = IsMutant;
+            if (IsMutant)
+            {
+                bodyTypeBeforeRide = body.bodyType;
+                interpolationBeforeRide = body.interpolation;
+                usesCarriedMutantPhysics = true;
+                body.bodyType = RigidbodyType2D.Kinematic;
+                body.interpolation = RigidbodyInterpolation2D.None;
+            }
         }
 
         if (bodyCollider != null)
-            bodyCollider.enabled = false;
+            bodyCollider.enabled = IsMutant;
 
         transform.SetParent(carrier, true);
         transform.localPosition = new Vector3(localPosition.x, localPosition.y, 0f);
@@ -1541,6 +1645,7 @@ public class CustomerBlood : MonoBehaviour
         transform.SetParent(null, true);
         Vector3 detachedPosition = WithFixedZ(worldPosition);
         transform.position = detachedPosition;
+        RestoreCarriedPhysics();
 
         if (body != null)
         {
@@ -1554,6 +1659,24 @@ public class CustomerBlood : MonoBehaviour
 
         ResetWalkStretch();
         UpdateSortingOrders();
+    }
+
+    internal void SetTransportLift(Lift lift) => transportLift = lift;
+
+    private void CancelLiftTransport()
+    {
+        Lift lift = transportLift;
+        transportLift = null;
+        if (lift != null) lift.CancelCustomerTransport(this);
+    }
+
+    private void RestoreCarriedPhysics()
+    {
+        isCarried = false;
+        if (!usesCarriedMutantPhysics) return;
+        usesCarriedMutantPhysics = false;
+        body.bodyType = bodyTypeBeforeRide;
+        body.interpolation = interpolationBeforeRide;
     }
 
     private IEnumerator ExitLiftWayRoutine(Lift lift, int destinationSide)

@@ -106,15 +106,18 @@ namespace Tycoon
             if (token != null && reservations.Remove(token)) Changed?.Invoke();
         }
 
-        public bool CommitReservation(object token, ReceiptData receipt)
+        public bool CommitReservation(object token, ReceiptData receipt) => CommitReservation(token, receipt, 0);
+
+        internal bool CommitReservation(object token, ReceiptData receipt, long oxygenBonus)
         {
             if (token == null || !reservations.Contains(token) || receipt == null || receipt.Lines.Count == 0 || Count >= Capacity || boxCompletePrefab == null)
                 return false;
+            if (oxygenBonus > 0 && saveOwner == null) return false;
             string id = Guid.NewGuid().ToString("N");
             if (!SpawnBox(id, receipt)) return false;
             storedOrders.Add(SavedBoxOrder.FromReceipt(id, receipt));
             reservations.Remove(token);
-            PersistOrders();
+            PersistOrders(oxygenBonus);
             Changed?.Invoke();
             return true;
         }
@@ -173,9 +176,9 @@ namespace Tycoon
             }
         }
 
-        private void PersistOrders()
+        private void PersistOrders(long oxygenBonus = 0)
         {
-            if (saveOwner != null) saveOwner.SaveBoxInventory(inventorySaveKey, storedOrders);
+            if (saveOwner != null) saveOwner.SaveBoxInventory(inventorySaveKey, storedOrders, oxygenBonus);
         }
 
         public bool BeginDelivery(boxComplete source, Vector2 screen, int finger)

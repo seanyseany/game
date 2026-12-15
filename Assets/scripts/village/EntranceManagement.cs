@@ -16,6 +16,16 @@ public class EntranceManagement : MonoBehaviour
         public bool usesFallbackScore;
     }
 
+    private struct MutantSpawnPoint
+    {
+        public Way way;
+        public Entrance entrance;
+        public Path path;
+        public Vector3 position;
+    }
+
+    private const float MutantSpawnSeparation = 0.75f;
+
     [Header("References")]
     [SerializeField] private CustomerBloodManagement customerBloodManagement;
     [SerializeField] private List<Way> ways = new List<Way>();
@@ -29,10 +39,15 @@ public class EntranceManagement : MonoBehaviour
 
     private readonly List<WayAllocation> activeAllocations = new List<WayAllocation>();
     private readonly List<CustomerBlood> activeCustomers = new List<CustomerBlood>();
+    private readonly HashSet<CustomerBlood> activeMutants = new HashSet<CustomerBlood>();
+    private readonly List<Vector3> previousMutantSpawnPositions = new List<Vector3>();
     private readonly Dictionary<int, Queue<CustomerBlood>> pooledCustomers = new Dictionary<int, Queue<CustomerBlood>>();
     private Coroutine spawnRoutine;
     private int readySpawnTokens;
     private int cooldownTokens;
+
+    public int ActiveMutantCount => activeMutants.Count;
+    public int NormalCustomerCount => activeCustomers.Count - activeMutants.Count;
 
     private void Awake()
     {
@@ -56,15 +71,17 @@ public class EntranceManagement : MonoBehaviour
 
     public void NotifyCustomerDespawned(CustomerBlood customer)
     {
-        if (customer == null)
+        if (customer == null || !activeCustomers.Remove(customer))
             return;
 
-        activeCustomers.Remove(customer);
+        if (activeMutants.Remove(customer))
+            return;
 
         if (customerBloodManagement != null)
             customerBloodManagement.RegisterDespawn(customer.SpawnEntryId);
 
         activeAllocations.Clear();
+        if (!isActiveAndEnabled) return;
         cooldownTokens++;
         StartCoroutine(ReturnSpawnTokenAfterCooldown());
     }
@@ -99,6 +116,92 @@ public class EntranceManagement : MonoBehaviour
         activeAllocations.Clear();
     }
 
+    internal bool TrySpawnMutants(CustomerBlood prefab, int count, List<CustomerBlood> spawned)
+    {
+        if (prefab == null || count < 1) return false;
+
+        var entranceCandidates = new List<MutantSpawnPoint>();
+        foreach (Way way in ways)
+        {
+            if (way == null) continue;
+
+            foreach (Entrance entrance in way.ConnectedEntrances)
+            {
+                if (entrance == null || !way.TryGetAnyPath(out Path path)) continue;
+                Vector3 position = entrance.SpawnWorldPosition;
+                entranceCandidates.Add(new MutantSpawnPoint
+                {
+                    way = way, entrance = entrance, path = path, position = position,
+                });
+            }
+        }
+
+        var selected = new List<MutantSpawnPoint>();
+        SelectRandomSeparatedSpawnPoints(entranceCandidates, count, selected, avoidPreviousWave: true);
+        if (selected.Count != count)
+        {
+            selected.Clear();
+            SelectRandomSeparatedSpawnPoints(entranceCandidates, count, selected, avoidPreviousWave: false);
+        }
+        if (selected.Count != count)
+            SelectRandomSeparatedSpawnPoints(entranceCandidates, count, selected, avoidPreviousWave: false, avoidCustomers: false);
+        if (selected.Count != count) return false;
+
+        foreach (MutantSpawnPoint point in selected)
+        {
+            CustomerBlood customer = GetPooledCustomer(prefab);
+            customer.InitializeSpawn(string.Empty, this, point.entrance, point.way, point.path, prefab,
+                point.way.GetRandomRouteSequenceIndex(), forceMutant: true, spawnWorldPosition: point.position);
+            activeCustomers.Add(customer);
+            activeMutants.Add(customer);
+            spawned.Add(customer);
+        }
+
+        previousMutantSpawnPositions.Clear();
+        foreach (MutantSpawnPoint point in selected)
+            previousMutantSpawnPositions.Add(point.position);
+
+        return true;
+    }
+
+    private void SelectRandomSeparatedSpawnPoints(
+        List<MutantSpawnPoint> candidates,
+        int count,
+        List<MutantSpawnPoint> selected,
+        bool avoidPreviousWave,
+        bool avoidCustomers = true)
+    {
+        float minimumDistanceSquared = MutantSpawnSeparation * MutantSpawnSeparation;
+        var randomizedCandidates = new List<MutantSpawnPoint>(candidates);
+        for (int i = randomizedCandidates.Count - 1; i > 0; i--)
+        {
+            int swapIndex = Random.Range(0, i + 1);
+            MutantSpawnPoint candidate = randomizedCandidates[i];
+            randomizedCandidates[i] = randomizedCandidates[swapIndex];
+            randomizedCandidates[swapIndex] = candidate;
+        }
+
+        foreach (MutantSpawnPoint candidate in randomizedCandidates)
+        {
+            if (selected.Count >= count)
+                break;
+
+            if (selected.Exists(point =>
+                ((Vector2)(point.position - candidate.position)).sqrMagnitude < minimumDistanceSquared))
+                continue;
+            if (avoidPreviousWave && previousMutantSpawnPositions.Exists(position =>
+                ((Vector2)(position - candidate.position)).sqrMagnitude < minimumDistanceSquared))
+                continue;
+            if (avoidCustomers && activeCustomers.Exists(customer =>
+                customer != null &&
+                customer.isActiveAndEnabled &&
+                ((Vector2)(customer.transform.position - candidate.position)).sqrMagnitude < minimumDistanceSquared))
+                continue;
+
+            selected.Add(candidate);
+        }
+    }
+
     private IEnumerator SpawnLoop()
     {
         while (true)
@@ -110,7 +213,7 @@ public class EntranceManagement : MonoBehaviour
 
             int maxActive = customerBloodManagement.GetMaxActiveCustomerCount();
             SyncSpawnTokensToCapacity(maxActive);
-            if (maxActive <= 0 || readySpawnTokens <= 0 || activeCustomers.Count >= maxActive)
+            if (maxActive <= 0 || readySpawnTokens <= 0 || NormalCustomerCount >= maxActive)
                 continue;
 
             if (!HasRemainingAllocation())
@@ -301,11 +404,11 @@ public class EntranceManagement : MonoBehaviour
 
     private void SyncSpawnTokensToCapacity(int maxActive)
     {
-        int tracked = activeCustomers.Count + readySpawnTokens + cooldownTokens;
+        int tracked = NormalCustomerCount + readySpawnTokens + cooldownTokens;
         if (tracked < maxActive)
             readySpawnTokens += maxActive - tracked;
 
-        int maxReady = Mathf.Max(0, maxActive - activeCustomers.Count - cooldownTokens);
+        int maxReady = Mathf.Max(0, maxActive - NormalCustomerCount - cooldownTokens);
         readySpawnTokens = Mathf.Clamp(readySpawnTokens, 0, maxReady);
     }
 

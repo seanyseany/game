@@ -89,8 +89,8 @@ public abstract class VillageResourceUI : MonoBehaviour
     {
         if (valueText != null)
         {
-            valueText.text = string.IsNullOrEmpty(prefix)
-                ? $"{snapshot.current}/{snapshot.capacity}"
+            valueText.text = snapshot.type == VillageManagement.ResourceType.Oxygen
+                ? $"{prefix}{snapshot.current}"
                 : $"{prefix}{snapshot.current}/{snapshot.capacity}";
         }
 

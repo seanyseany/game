@@ -17,6 +17,7 @@ public class Hitbox : MonoBehaviour
     [SerializeField] private bool usePool = true;
     [SerializeField] private string poolTag = "";
     [SerializeField] private bool autoDespawnOnEnable = true;
+    [SerializeField] private bool disableColliderOnLifetimeEnd;
     private readonly HashSet<GameObject> hitTargets = new HashSet<GameObject>();
     private static readonly Dictionary<int, BossTargetRefs> bossTargetCache = new Dictionary<int, BossTargetRefs>(64);
     private Coroutine lifeCo;
@@ -47,7 +48,15 @@ public class Hitbox : MonoBehaviour
     {
         yield return new WaitForSeconds(lifeTime);
         lifeCo = null;
-        Despawn();
+        if (disableColliderOnLifetimeEnd)
+        {
+            if (TryGetComponent<Collider2D>(out var collider))
+                collider.enabled = false;
+        }
+        else
+        {
+            Despawn();
+        }
     }
 
     public void ConfigurePooling(bool enablePool, string tag)

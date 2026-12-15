@@ -20,7 +20,6 @@ public sealed class VillageTrainArrival : MonoBehaviour
 
     internal static bool PrepareScene(Scene scene, GameObject prefab, VillageManagement village, bool playArrival)
     {
-        Transform start = null;
         Transform station = null;
         Transform end = null;
         var objects = new List<Transform>();
@@ -35,15 +34,14 @@ public sealed class VillageTrainArrival : MonoBehaviour
                 name = name.Replace(" ", string.Empty);
                 if (string.Equals(name, "VillageTRAINVariant", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(name, "VillageTRAIN", StringComparison.OrdinalIgnoreCase)) marker.gameObject.SetActive(false);
-                else if (string.Equals(name, "VillageTRAINstart", StringComparison.OrdinalIgnoreCase)) start = marker;
                 else if (string.Equals(name, "VillageTRAINstation", StringComparison.OrdinalIgnoreCase)) station = marker;
                 else if (string.Equals(name, "VillageTRAINend", StringComparison.OrdinalIgnoreCase)) end = marker;
             }
         }
         if (!playArrival) return true;
-        if (prefab == null || start == null || station == null || end == null) return false;
+        if (prefab == null || station == null || end == null) return false;
 
-        GameObject train = Instantiate(prefab, start.position, prefab.transform.rotation);
+        GameObject train = Instantiate(prefab, station.position, prefab.transform.rotation);
         SceneManager.MoveGameObjectToScene(train, scene);
         var arrival = train.AddComponent<VillageTrainArrival>();
         var rootDisplays = new List<VillageResourceUI>();
@@ -53,15 +51,13 @@ public sealed class VillageTrainArrival : MonoBehaviour
             arrival.resourceDisplays.AddRange(rootDisplays);
         }
         arrival.CacheAnimations();
-        arrival.StartCoroutine(arrival.Run(station, end, village));
+        arrival.StartCoroutine(arrival.Run(end, village));
         return true;
     }
 
-    private IEnumerator Run(Transform station, Transform end, VillageManagement village)
+    private IEnumerator Run(Transform end, VillageManagement village)
     {
-        yield return TravelTo(station.position, true);
         SetAnimationSpeed(0f);
-        yield return null;
 
         int oxygenBefore = village.CurrentOxygen;
         int energyBefore = village.CurrentEnergy;

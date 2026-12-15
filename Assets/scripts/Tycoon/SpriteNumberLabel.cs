@@ -93,7 +93,8 @@ namespace Tycoon
             for (int i = transform.childCount - 1; i >= 0; i--)
                 DeliveryView.Remove(transform.GetChild(i).gameObject);
             float height = (useUi ? 40f : 0.45f) * scale;
-            float gap = height * (compact ? 0.02f : 0.08f);
+            // Overlap the compact digits' dark outlines to bring their white centers closer.
+            float gap = height * (compact ? -0.18f : 0.08f);
             float digitWidth = 0f;
             if (!compact)
             {

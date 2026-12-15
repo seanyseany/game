@@ -204,6 +204,57 @@ public sealed class VillageProgressionTests
         Assert.IsTrue(village.HasPurchasedPlayer(1));
     }
 
+    [Test]
+    public void OxygenRewardsAndSaveReloadPreserveBalanceAboveTankCapacity()
+    {
+        village.SetOxygenCapacity(1200);
+        village.SetCurrentOxygen(1200);
+        village.AddOxygen(80);
+        Assert.AreEqual(1280, village.CurrentOxygen);
+
+        Call(village, "QueueArcadeResults", 55, 200);
+        Call(village, "ClaimArcadeResults");
+        Assert.AreEqual(1335, village.CurrentOxygen);
+        Assert.AreEqual(100, village.CurrentEnergy);
+
+        Call(village, "SaveBoxInventory", "inventory", Array.Empty<Tycoon.SavedBoxOrder>(), 7L);
+        Assert.AreEqual(1342, village.CurrentOxygen);
+        village.SetOxygenCapacity(100);
+        Assert.IsTrue(village.TrySpendOxygen(42));
+        Assert.AreEqual(1300, village.CurrentOxygen);
+
+        string savePath = System.IO.Path.GetTempFileName();
+        try
+        {
+            Set(village, "saveFileName", savePath);
+            village.Save();
+            Set(village, "loaded", false);
+            Set(village, "saveData", new VillageManagement.VillageSaveData());
+            village.Load();
+            Assert.AreEqual(1300, village.CurrentOxygen);
+            Assert.AreEqual(100, village.OxygenCapacity);
+        }
+        finally { System.IO.File.Delete(savePath); }
+    }
+
+    [Test]
+    public void VillageResourceLabelsShowOxygenBalanceAndEnergyCapacity()
+    {
+        var snapshotMethod = typeof(VillageResourceUI).GetMethod("DisplaySnapshot", Private);
+        var valueField = typeof(VillageResourceUI).GetField("valueText", Private);
+        var oxygenText = Root("Oxygen", typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
+        var oxygenUI = oxygenText.gameObject.AddComponent<OxygenUI>();
+        valueField.SetValue(oxygenUI, oxygenText);
+        snapshotMethod.Invoke(oxygenUI, new object[] { new VillageManagement.ResourceSnapshot(VillageManagement.ResourceType.Oxygen, 1250, 1200) });
+        Assert.AreEqual("1250", oxygenText.text);
+
+        var energyText = Root("Energy", typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
+        var energyUI = energyText.gameObject.AddComponent<EnergyUI>();
+        valueField.SetValue(energyUI, energyText);
+        snapshotMethod.Invoke(energyUI, new object[] { new VillageManagement.ResourceSnapshot(VillageManagement.ResourceType.Energy, 30, 100) });
+        Assert.AreEqual("30/100", energyText.text);
+    }
+
     [TestCase("Fruit", 1)]
     [TestCase("Fish", 2)]
     [TestCase("Pharmacy", 3)]

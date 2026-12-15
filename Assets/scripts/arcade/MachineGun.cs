@@ -111,7 +111,7 @@ public class MachineGun : MonoBehaviour
 
         float minAngle = Mathf.Min(lowerMaxAngle, upperMaxAngle);
         float maxAngle = Mathf.Max(lowerMaxAngle, upperMaxAngle);
-        float targetAimAngle = Input.GetKey(KeyCode.Space) ? maxAngle : minAngle;
+        float targetAimAngle = ArcadeControlButton.GetKey(KeyCode.Space) ? maxAngle : minAngle;
         float moveSpeed = targetAimAngle > currentAimAngle
             ? Mathf.Max(0f, angleUpMoveSpeed)
             : Mathf.Max(0f, angleDownMoveSpeed);
@@ -119,7 +119,7 @@ public class MachineGun : MonoBehaviour
         currentAimAngle = Mathf.MoveTowards(currentAimAngle, targetAimAngle, moveSpeed * Time.deltaTime);
         ApplyPose();
 
-        bool firePressed = Input.GetKey(KeyCode.DownArrow);
+        bool firePressed = ArcadeControlButton.GetKey(KeyCode.DownArrow);
         if (!firePressed)
         {
             fireHeld = false;

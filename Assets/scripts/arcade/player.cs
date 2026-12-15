@@ -16,9 +16,10 @@ public class Player : MonoBehaviour
     public virtual int CharacterType => GameData.Instance != null ? GameData.Instance.selectedPlayerType : 1;
     protected virtual int CharacterLevel => GameData.Instance != null ? GameData.Instance.playerLevels[CharacterType] : 1;
     private bool HasCharacterContext => !UsesArcadeSystems || GameData.Instance != null;
-    protected virtual bool ReadKey(KeyCode key) => Input.GetKey(key);
-    protected virtual bool ReadKeyDown(KeyCode key) => Input.GetKeyDown(key);
-    protected virtual bool ReadKeyUp(KeyCode key) => Input.GetKeyUp(key);
+    protected virtual bool ReadKey(KeyCode key) => UsesArcadeSystems ? ArcadeControlButton.GetKey(key) : Input.GetKey(key);
+    protected virtual bool ReadKeyDown(KeyCode key) => UsesArcadeSystems ? ArcadeControlButton.GetKeyDown(key) : Input.GetKeyDown(key);
+    protected virtual bool ReadKeyUp(KeyCode key) => UsesArcadeSystems ? ArcadeControlButton.GetKeyUp(key) : Input.GetKeyUp(key);
+    internal bool IsJumpHeld => ReadKey(KeyCode.Space);
     protected virtual void OnPlayerDied() => GameData.Instance?.TriggerPlayerGameOver();
     protected virtual void OnStompStarted() { }
     protected virtual void OnObstacleContactStarted()
@@ -2042,16 +2043,18 @@ public class Player : MonoBehaviour
             ForceAnimationState("Base Attack", "Attack");
             TriggerNormalFloorAttackShake();
 
-            var hb = SpawnMeleeHitbox(hitboxPrefabP1, hitboxP1PoolTag, p1RageHitboxPrefab, p1RageHitboxPoolTag);
-            if (hb != null)
+            var smoke = SpawnSmokeEffect();
+            if (!isRageMode || smoke == null || !smoke.TryGetComponent<Hitbox>(out _))
             {
-                hb.transform.parent = transform;
-                var hbComp = hb.GetComponent<Hitbox>();
-                if (hbComp) hbComp.damage = isRageMode ? 1 : stats.attack;
-                StartCoroutine(ActivateAndDestroyCollider(hb, 0f, Mathf.Max(0.05f, fireRecovery)));
+                var hb = SpawnMeleeHitbox(hitboxPrefabP1, hitboxP1PoolTag, p1RageHitboxPrefab, p1RageHitboxPoolTag);
+                if (hb != null)
+                {
+                    hb.transform.parent = transform;
+                    var hbComp = hb.GetComponent<Hitbox>();
+                    if (hbComp) hbComp.damage = isRageMode ? 1 : stats.attack;
+                    StartCoroutine(ActivateAndDestroyCollider(hb, 0f, Mathf.Max(0.05f, fireRecovery)));
+                }
             }
-
-            SpawnSmokeEffect();
 
             if (!IsP1RageOnFloor)
                 yield return new WaitForSeconds(fireRecovery);
@@ -2260,7 +2263,7 @@ public class Player : MonoBehaviour
         }
     }
 
-    private void SpawnSmokeEffect()
+    private GameObject SpawnSmokeEffect()
     {
         GameObject prefab = null;
         string tag = smokePoolTag;
@@ -2278,18 +2281,11 @@ public class Player : MonoBehaviour
             {
                 case T1:
                     if (onFloor && rage1SmokePrefab != null)
-                    {
-                        prefab = rage1SmokePrefab;
-                        tag = rage1SmokePoolTag;
-                    }
+                        return SpawnP1RageAttackSmoke(GetAttackSmokeSpawnPosition());
                     break;
                 case T5:
                     if (onFloor && (rageAttackSmokePrefab != null || rageAttackSmokePrefabSecondary != null))
-                    {
-                        Vector3 ragePos = GetAttackSmokeSpawnPosition();
-                        SpawnP5RageAttackSmokes(ragePos);
-                        return;
-                    }
+                        return SpawnP5RageAttackSmokes(GetAttackSmokeSpawnPosition());
                     break;
             }
         }
@@ -2317,12 +2313,7 @@ public class Player : MonoBehaviour
             }
         }
 
-        if (!prefab) return;
-        Vector3 pos = GetAttackSmokeSpawnPosition();
-        SpawnSmokeFromPrefab(prefab, pos, tag);
-
-        if (isRageMode && selectedType == T1 && prefab == rage1SmokePrefab)
-            TriggerReducedRageSmokeShake();
+        return SpawnSmokeFromPrefab(prefab, GetAttackSmokeSpawnPosition(), tag);
     }
 
     private Vector3 GetAttackSmokeSpawnPosition()
@@ -2546,22 +2537,20 @@ public class Player : MonoBehaviour
 
         if (spawnLandingSmoke && isRageMode)
         {
-            // Rage 전용 히트박스
-            var hb = SpawnHitboxFromPool(p1RageHitboxPrefab, p1RageHitboxPoolTag, transform.position);
-            if (hb != null)
-            {
-                hb.transform.parent = transform;
-                var hbComp = hb.GetComponent<Hitbox>();
-                if (hbComp) hbComp.damage = 1;
-                StartCoroutine(ActivateAndDestroyCollider(hb, 0f, 0.2f));
-            }
             Vector3 pos = GetAttackSmokeSpawnPosition();
-            if (landedOnFloor && rage1SmokePrefab != null)
+            GameObject smoke = landedOnFloor ? SpawnP1RageAttackSmoke(pos) : null;
+            if (smoke == null || !smoke.TryGetComponent<Hitbox>(out _))
             {
-                SpawnSmokeFromPrefab(rage1SmokePrefab, pos, rage1SmokePoolTag);
-                TriggerReducedRageSmokeShake();
+                var hb = SpawnHitboxFromPool(p1RageHitboxPrefab, p1RageHitboxPoolTag, transform.position);
+                if (hb != null)
+                {
+                    hb.transform.parent = transform;
+                    var hbComp = hb.GetComponent<Hitbox>();
+                    if (hbComp) hbComp.damage = 1;
+                    StartCoroutine(ActivateAndDestroyCollider(hb, 0f, 0.2f));
+                }
             }
-            else if (landedOnPlatform && smokeEffectPrefab != null)
+            if (landedOnPlatform && smokeEffectPrefab != null)
             {
                 SpawnSmokeFromPrefab(smokeEffectPrefab, pos, smokePoolTag);
             }
@@ -4811,15 +4800,22 @@ public class Player : MonoBehaviour
         return tag;
     }
 
-    private void SpawnP5RageAttackSmokes(Vector3 pos)
+    private GameObject SpawnP1RageAttackSmoke(Vector3 pos)
+    {
+        GameObject smoke = SpawnSmokeFromPrefab(rage1SmokePrefab, pos, rage1SmokePoolTag);
+        if (smoke != null)
+        {
+            ConfigureRageSmokeHitbox(smoke, 1);
+            TriggerReducedRageSmokeShake();
+        }
+
+        return smoke;
+    }
+
+    private GameObject SpawnP5RageAttackSmokes(Vector3 pos)
     {
         GameObject primary = SpawnSmokeFromPrefab(rageAttackSmokePrefab, pos, rageAttackSmokePoolTag);
-        if (primary != null && primary.TryGetComponent<Hitbox>(out var hitbox))
-        {
-            hitbox.damage = stats.attack;
-            hitbox.SetOwner(this);
-            hitbox.ItemBossAttackId = itemBossAttackId;
-        }
+        ConfigureRageSmokeHitbox(primary, stats.attack);
 
         GameObject secondary = rageAttackSmokePrefabSecondary != rageAttackSmokePrefab
             ? SpawnSmokeFromPrefab(rageAttackSmokePrefabSecondary, pos, rageAttackSmokePoolTagSecondary)
@@ -4827,6 +4823,17 @@ public class Player : MonoBehaviour
 
         if (primary != null || secondary != null)
             TriggerReducedRageSmokeShake();
+
+        return primary;
+    }
+
+    private void ConfigureRageSmokeHitbox(GameObject smoke, int damage)
+    {
+        if (smoke == null || !smoke.TryGetComponent<Hitbox>(out var hitbox)) return;
+
+        hitbox.damage = damage;
+        hitbox.SetOwner(this);
+        hitbox.ItemBossAttackId = itemBossAttackId;
     }
 
     private GameObject SpawnSmokeFromPrefab(GameObject prefab, Vector3 pos, string poolTag)

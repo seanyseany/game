@@ -1,3 +1,4 @@
+using TMPro;
 using UnityEngine;
 
 // Shared by the text and emoji prefabs. Scale 1 means the prefab's authored size.
@@ -14,6 +15,7 @@ public class ArcadePopup : MonoBehaviour
 
     private SpriteRenderer[] sprites;
     private Color[] colors;
+    private TMP_Text textLabel;
     private Vector3 fullScale;
     private Vector3 origin;
     private Transform followTarget;
@@ -21,6 +23,8 @@ public class ArcadePopup : MonoBehaviour
     private float scaleMultiplier = 1f;
 
     public bool IsEmoji => animationType == AnimationType.Emoji;
+
+    internal void SetTextLabel(TMP_Text label) => textLabel = label;
 
     private void Awake()
     {
@@ -114,6 +118,7 @@ public class ArcadePopup : MonoBehaviour
 
     private void SetAlpha(float alpha)
     {
+        if (textLabel != null) textLabel.alpha = alpha;
         for (int i = 0; i < sprites.Length; i++)
         {
             if (sprites[i] == null) continue;

@@ -177,7 +177,7 @@ public class waterfall : MonoBehaviour, IReinitializeOnEnable
             return;
 
         Rigidbody2D playerRb = touchingPlayer.rb != null ? touchingPlayer.rb : touchingPlayer.GetComponent<Rigidbody2D>();
-        float downwardMoveSpeed = Input.GetKey(KeyCode.Space)
+        float downwardMoveSpeed = touchingPlayer.IsJumpHeld
             ? downwardMoveSpeedWhileJumpHeld
             : downwardMoveSpeedWhileJumpReleased;
         Vector2 nextPosition;

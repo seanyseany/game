@@ -32,7 +32,7 @@ namespace Tycoon
         {
             get
             {
-                if (DeliveryModal.IsOpen) return true;
+            if (Sniper.BlocksVillageInput || DeliveryModal.IsOpen) return true;
                 if (instance == null) return false;
                 if (instance.captured || instance.releasedFrame == Time.frameCount) return true;
                 // Legacy OnMouseDown can precede Update. Resolve that initial
@@ -75,6 +75,12 @@ namespace Tycoon
 
         private void Update()
         {
+            if (Sniper.BlocksVillageInput)
+            {
+                if (captured) End(true);
+                return;
+            }
+
             if (!captured)
             {
                 bool down = false;

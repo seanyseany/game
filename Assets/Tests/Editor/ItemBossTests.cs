@@ -283,7 +283,8 @@ public sealed class ItemBossTests
                 if (playerType == 3)
                     ((IEnumerator)typeof(Player).GetMethod("P3_Land", Private).Invoke(hero, null)).MoveNext();
 
-                Hitbox[] hitboxes = hero.GetComponentsInChildren<Hitbox>();
+                Hitbox[] hitboxes = Object.FindObjectsByType<Hitbox>(FindObjectsSortMode.None)
+                    .Where(hitbox => hitbox.Owner == hero).ToArray();
                 ZigzagLightning[] effects = Object.FindObjectsByType<ZigzagLightning>(FindObjectsSortMode.None)
                     .Where(effect => effect.Owner == hero).ToArray();
                 var sources = hitboxes.Cast<MonoBehaviour>().Concat(effects).ToArray();
@@ -315,38 +316,92 @@ public sealed class ItemBossTests
     }
 
     [UnityTest]
-    public IEnumerator RageEdgeCollidersHitInsideTheirPrefabRange()
+    public IEnumerator PlayerThreeRageEdgeColliderHitsInsideItsPrefabRange()
     {
         Physics2D.simulationMode = SimulationMode2D.Script;
         FieldInfo remainingLives = typeof(ItemBoss).GetField("remainingLives", Private);
-        foreach (int playerType in new[] { 1, 3 })
+        data.selectedPlayerType = 3;
+        Player hero = CreateRagePlayer(3);
+        var inside = Object.Instantiate(LoadPrefab(), new Vector3(7f, 0.5f), Quaternion.identity);
+        var outside = Object.Instantiate(LoadPrefab(), Vector3.right * 22f, Quaternion.identity);
+        int initialLives = (int)remainingLives.GetValue(inside);
+        ((IEnumerator)typeof(Player).GetMethod("P3_RageAttack", Private).Invoke(hero, null)).MoveNext();
+
+        EdgeCollider2D edge = Object.FindObjectsByType<ZigzagLightning>(FindObjectsSortMode.None)
+            .Single(effect => effect.Owner == hero).GetComponent<EdgeCollider2D>();
+        Assert.That(edge, Is.Not.Null);
+        Assert.That(edge.enabled, Is.True);
+        SimulateContact();
+        Assert.That(remainingLives.GetValue(inside), Is.EqualTo(initialLives - 1));
+        Assert.That(remainingLives.GetValue(outside), Is.EqualTo(initialLives));
+        yield break;
+    }
+
+    [UnityTest]
+    public IEnumerator PlayerOneGroundAndStompOnlyHitWithinTheRageSmokeArea()
+    {
+        Physics2D.simulationMode = SimulationMode2D.Script;
+        data.selectedPlayerType = 1;
+        Player hero = CreateRagePlayer(1);
+        ObjectPool.Instance.RegisterPool(hero.rage1SmokePoolTag, hero.rage1SmokePrefab, 1);
+        FieldInfo remainingLives = typeof(ItemBoss).GetField("remainingLives", Private);
+        FieldInfo grounded = typeof(Player).GetField("isGrounded", Private);
+        var prefab = LoadPrefab();
+        var inside = Object.Instantiate(prefab);
+        var above = Object.Instantiate(prefab);
+        var beyond = Object.Instantiate(prefab);
+        foreach (ItemBoss boss in new[] { inside, above, beyond })
+            boss.GetComponent<CircleCollider2D>().radius = 0.1f;
+        int initialLives = (int)remainingLives.GetValue(inside);
+        Hitbox previousSmoke = null;
+
+        foreach (bool stomp in new[] { false, true })
         {
-            data.selectedPlayerType = playerType;
-            Player hero = CreateRagePlayer(playerType);
-            var inside = Object.Instantiate(LoadPrefab(), new Vector3(7f, playerType == 1 ? 1.8f : 0.5f), Quaternion.identity);
-            if (playerType == 1)
-                inside.GetComponent<CircleCollider2D>().radius = 0.15f;
-            var outside = Object.Instantiate(LoadPrefab(), Vector3.right * 22f, Quaternion.identity);
-            int initialLives = (int)remainingLives.GetValue(inside);
-            string routine = playerType == 3 ? "P3_RageAttack" : $"P{playerType}_GroundAttack";
-            ((IEnumerator)typeof(Player).GetMethod(routine, Private).Invoke(hero, null)).MoveNext();
+            if (stomp)
+            {
+                grounded.SetValue(hero, false);
+                ((IEnumerator)typeof(Player).GetMethod("P1_AirStomp", Private).Invoke(hero, null)).MoveNext();
+                grounded.SetValue(hero, true);
+                ((IEnumerator)typeof(Player).GetMethod("P1_Land", Private).Invoke(hero, new object[] { true })).MoveNext();
+            }
+            else
+            {
+                ((IEnumerator)typeof(Player).GetMethod("P1_GroundAttack", Private).Invoke(hero, null)).MoveNext();
+            }
 
-            EdgeCollider2D edge = playerType == 3
-                ? Object.FindObjectsByType<ZigzagLightning>(FindObjectsSortMode.None)
-                    .Single(effect => effect.Owner == hero).GetComponent<EdgeCollider2D>()
-                : hero.GetComponentInChildren<EdgeCollider2D>();
-            Assert.That(edge, Is.Not.Null, $"Player {playerType}");
-            yield return null;
-            yield return null;
-            Assert.That(edge.enabled, Is.True);
+            Hitbox smoke = Object.FindObjectsByType<Hitbox>(FindObjectsSortMode.None).Single(hitbox => hitbox.Owner == hero);
+            if (stomp)
+                Assert.That(smoke, Is.SameAs(previousSmoke));
+            var area = smoke.GetComponent<PolygonCollider2D>();
+            Assert.That(smoke.name, Is.EqualTo("rage1Smoke(Clone)"));
+            Assert.That(area, Is.Not.Null);
+            Assert.That(area.isTrigger, Is.True);
+            var authoredArea = hero.rage1SmokePrefab.GetComponent<PolygonCollider2D>();
+            Assert.That(area.GetPath(0), Is.EqualTo(authoredArea.GetPath(0)));
+            Assert.That(area.transform.localScale, Is.EqualTo(authoredArea.transform.localScale));
+
+            inside.transform.position = area.transform.TransformPoint(new Vector2(8.65f, 2.5f));
+            above.transform.position = area.transform.TransformPoint(new Vector2(6.0f, 2.5f));
+            beyond.transform.position = area.transform.TransformPoint(new Vector2(10.1f, 1f));
+            var step = new GameObject("Escalator inside the smoke", typeof(BoxCollider2D), typeof(Escalator));
+            step.GetComponent<BoxCollider2D>().size = Vector2.one * 0.15f;
+            step.GetComponent<Escalator>().breakSprites = System.Array.Empty<Sprite>();
+            step.transform.position = area.transform.TransformPoint(new Vector2(5.1f, 0.9f));
+
             SimulateContact();
-            Assert.That(remainingLives.GetValue(inside), Is.EqualTo(initialLives - 1), $"Player {playerType}");
-            Assert.That(remainingLives.GetValue(outside), Is.EqualTo(initialLives), $"Player {playerType}");
+            SimulateContact();
+            Assert.That(remainingLives.GetValue(inside), Is.EqualTo(initialLives - (stomp ? 2 : 1)));
+            Assert.That(remainingLives.GetValue(above), Is.EqualTo(initialLives));
+            Assert.That(remainingLives.GetValue(beyond), Is.EqualTo(initialLives));
+            Assert.That(step.GetComponent<Escalator>().IsBreaking, Is.True);
 
-            Object.DestroyImmediate(edge.gameObject);
-            Object.DestroyImmediate(hero.gameObject);
-            Object.DestroyImmediate(inside.gameObject);
-            Object.DestroyImmediate(outside.gameObject);
+            float deadline = Time.realtimeSinceStartup + 0.5f;
+            while (area.enabled && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            Assert.That(smoke.gameObject.activeInHierarchy, Is.True);
+            Assert.That(area.enabled, Is.False);
+            Assert.That(ObjectPool.Instance.TryReturnActive(smoke.gameObject), Is.True);
+            previousSmoke = smoke;
         }
     }
 
@@ -818,7 +873,11 @@ public sealed class ItemBossTests
         var hero = go.AddComponent<Player>();
         hero.enabled = false;
         if (playerType == 1)
+        {
             hero.p1RageHitboxPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Arcade/Rage Hitbox P1.prefab");
+            hero.rage1SmokePrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Arcade/rage1Smoke.prefab");
+            typeof(Player).GetField("lastGroundTag", Private).SetValue(hero, "floor");
+        }
         if (playerType == 3)
         {
             hero.p3RageLandingHitboxPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Arcade/Rage Landing Hitbox P3.prefab");

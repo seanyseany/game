@@ -18,7 +18,7 @@ public class Lift : MonoBehaviour, IColliderPointerTarget
         public Transform root;
         public int currentSide;
         public bool moving;
-        public bool reserved;
+        public CustomerBlood reservation;
         public CustomerBlood passenger;
         public float lastBecameIdleAt;
     }
@@ -182,41 +182,45 @@ public class Lift : MonoBehaviour, IColliderPointerTarget
                 yield break;
             }
 
-            platform = TryReservePlatform(fromSide, pickupWorldPosition);
+            platform = TryReservePlatform(fromSide, customer);
             if (platform == null)
                 yield return null;
         }
+        customer.SetTransportLift(this);
 
+        // A passenger can be defeated during travel. Platform movement belongs to the lift.
         if (platform.currentSide != fromSide)
-            yield return MovePlatformToSide(platform, fromSide);
+            yield return StartCoroutine(MovePlatformToSide(platform, fromSide));
+
+        if (platform.reservation != customer) yield break;
 
         if (!CanAcceptCustomersFromSide(fromSide, connectedWays[fromSide]))
         {
-            platform.reserved = false;
+            ReleasePlatform(platform);
             onCompleted?.Invoke(false, fromSide);
             yield break;
         }
 
         Vector3 boardingPoint = GetDropPointWorld(platform.platformIndex, fromSide);
-        if ((boardingPoint - pickupWorldPosition).sqrMagnitude > 4f)
+        if (((Vector2)(boardingPoint - pickupWorldPosition)).sqrMagnitude > 4f)
         {
-            platform.reserved = false;
+            ReleasePlatform(platform);
             onCompleted?.Invoke(false, fromSide);
             yield break;
         }
 
         yield return customer.MoveDirectToPointRoutine(boardingPoint);
+        if (platform.reservation != customer) yield break;
         customer.AttachToCarrier(platform.root, Vector3.zero);
         platform.passenger = customer;
 
         int destinationSide = 1 - fromSide;
-        yield return MovePlatformToSide(platform, destinationSide);
+        yield return StartCoroutine(MovePlatformToSide(platform, destinationSide));
+        if (platform.reservation != customer) yield break;
 
         Vector3 disembarkPoint = GetDropPointWorld(platform.platformIndex, destinationSide);
         customer.DetachFromCarrier(disembarkPoint);
-        platform.passenger = null;
-        platform.reserved = false;
-        platform.lastBecameIdleAt = Time.time;
+        ReleasePlatform(platform);
 
         VillageManagement.EnsureInstance().AddVillageScore(Mathf.Max(0, villageScorePerRide));
         if (VillageTownHall.Instance != null) VillageTownHall.Instance.ShowCustomerSatisfaction(customer);
@@ -224,7 +228,33 @@ public class Lift : MonoBehaviour, IColliderPointerTarget
         TryCompletePendingRelocation();
     }
 
-    public static bool TryChooseLiftAlongSegment(Way currentWay, Vector3 start, Vector3 end, Lift excludedLift, out Lift lift, out int side, out Vector3 branchPoint)
+    internal void CancelCustomerTransport(CustomerBlood customer)
+    {
+        foreach (PlatformState platform in platforms)
+        {
+            if (platform.reservation != customer) continue;
+            ReleasePlatform(platform);
+            break;
+        }
+        if (isActiveAndEnabled) TryCompletePendingRelocation();
+    }
+
+    private static void ReleasePlatform(PlatformState platform)
+    {
+        if (platform.reservation != null) platform.reservation.SetTransportLift(null);
+        platform.reservation = null;
+        platform.passenger = null;
+        if (!platform.moving) platform.lastBecameIdleAt = Time.time;
+    }
+
+    public static bool TryChooseLiftAlongSegment(
+        Way currentWay,
+        Vector3 start,
+        Vector3 end,
+        Lift excludedLift,
+        out Lift lift,
+        out int side,
+        out Vector3 branchPoint)
     {
         lift = null;
         side = -1;
@@ -259,8 +289,9 @@ public class Lift : MonoBehaviour, IColliderPointerTarget
                     if (dropPointTransform == null)
                         continue;
 
-                    Vector3 dropPoint = dropPointTransform.position;
-                    Vector3 projectedPoint = GetClosestPointOnSegment(start, end, dropPoint, out float t);
+                    // Customers may walk at a different Z for sprite rendering.
+                    Vector2 dropPoint = dropPointTransform.position;
+                    Vector2 projectedPoint = GetClosestPointOnSegment(start, end, dropPoint, out float t);
                     float distance = (dropPoint - projectedPoint).sqrMagnitude;
                     if (distance > detectionSqrDistance || t >= bestT)
                         continue;
@@ -268,7 +299,7 @@ public class Lift : MonoBehaviour, IColliderPointerTarget
                     bestT = t;
                     lift = candidate;
                     side = candidateSide;
-                    branchPoint = projectedPoint;
+                    branchPoint = Vector3.LerpUnclamped(start, end, t);
                 }
             }
         }
@@ -348,14 +379,14 @@ public class Lift : MonoBehaviour, IColliderPointerTarget
 
             state.currentSide = Mathf.Clamp(i, 0, 1);
             state.moving = false;
-            state.reserved = false;
+            state.reservation = null;
             state.passenger = null;
             state.lastBecameIdleAt = Time.time;
             state.root.position = GetDropPointWorld(state.platformIndex, state.currentSide);
         }
     }
 
-    private PlatformState TryReservePlatform(int pickupSide, Vector3 pickupWorldPosition)
+    private PlatformState TryReservePlatform(int pickupSide, CustomerBlood customer)
     {
         List<PlatformState> availablePlatforms = new List<PlatformState>();
         List<PlatformState> availableAtPickupSide = new List<PlatformState>();
@@ -363,7 +394,7 @@ public class Lift : MonoBehaviour, IColliderPointerTarget
         for (int i = 0; i < platforms.Count; i++)
         {
             PlatformState platform = platforms[i];
-            if (platform == null || platform.root == null || platform.moving || platform.reserved || platform.passenger != null)
+            if (platform == null || platform.root == null || platform.moving || platform.reservation != null || platform.passenger != null)
                 continue;
 
             Transform pickupDropPoint = GetDropPoint(platform.platformIndex, pickupSide);
@@ -396,7 +427,7 @@ public class Lift : MonoBehaviour, IColliderPointerTarget
             selected = availablePlatforms[Random.Range(0, availablePlatforms.Count)];
         }
 
-        selected.reserved = true;
+        selected.reservation = customer;
         return selected;
     }
 
@@ -430,6 +461,11 @@ public class Lift : MonoBehaviour, IColliderPointerTarget
 
         platform.currentSide = destinationSide;
         platform.moving = false;
+        if (platform.reservation == null)
+        {
+            platform.lastBecameIdleAt = Time.time;
+            TryCompletePendingRelocation();
+        }
     }
 
     private List<Vector3> BuildRoute(int platformIndex, int fromSide, int toSide)
@@ -514,7 +550,7 @@ public class Lift : MonoBehaviour, IColliderPointerTarget
             if (platform == null)
                 continue;
 
-            if (platform.moving || platform.passenger != null || platform.reserved)
+            if (platform.moving || platform.passenger != null || platform.reservation != null)
                 return;
         }
 
@@ -623,9 +659,9 @@ public class Lift : MonoBehaviour, IColliderPointerTarget
         return world;
     }
 
-    private static Vector3 GetClosestPointOnSegment(Vector3 start, Vector3 end, Vector3 point, out float t)
+    private static Vector2 GetClosestPointOnSegment(Vector2 start, Vector2 end, Vector2 point, out float t)
     {
-        Vector3 segment = end - start;
+        Vector2 segment = end - start;
         float lengthSqr = segment.sqrMagnitude;
         if (lengthSqr <= Mathf.Epsilon)
         {
@@ -633,7 +669,7 @@ public class Lift : MonoBehaviour, IColliderPointerTarget
             return start;
         }
 
-        t = Mathf.Clamp01(Vector3.Dot(point - start, segment) / lengthSqr);
+        t = Mathf.Clamp01(Vector2.Dot(point - start, segment) / lengthSqr);
         return start + segment * t;
     }
 }

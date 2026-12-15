@@ -17,13 +17,17 @@ namespace Tycoon
             public Transform itemPosition;
             public BoxCollider2D downButton;
             public Transform pricePosition;
+            public Transform oxygenBonusPosition;
 
             [NonSerialized] public Vector3 restScale;
             [NonSerialized] public GameObject item;
             [NonSerialized] public GameObject view;
+            [NonSerialized] public int oxygenBonus;
+            [NonSerialized] public GameObject oxygenBonusView;
             [NonSerialized] public GameObject packingView;
             [NonSerialized] public Vector3 packingViewScale;
             [NonSerialized] public int pairSpinsUntilMatch;
+            [NonSerialized] public bool storedCardReplacementLocked;
             [NonSerialized] public RouletteBlockGlow glow;
             [NonSerialized] public float glowJoinedAt;
         }
@@ -49,6 +53,7 @@ namespace Tycoon
             public GameObject view;
             public BoxCollider2D collider;
             public GameObject item;
+            public int oxygenBonus;
         }
 
         private enum OwnerPose { Idle, Anticipating, Clapping }
@@ -77,12 +82,19 @@ namespace Tycoon
         [SerializeField] private CurrencyItem[] currencyItems = new CurrencyItem[5];
         [SerializeField] private GameObject jokerPrefab;
 
+        [Header("빌딩 아이템 산소 보너스")]
+        [SerializeField] private GameObject oxygenBonusIconPrefab;
+        [SerializeField, Min(1), Tooltip("보너스가 걸리면 등록된 양수 중 하나를 균등하게 선택합니다.")]
+        private int[] oxygenBonusAmounts = { 1, 2, 3 };
+        [SerializeField, Min(0.01f), Tooltip("산소 보너스 아이콘 아래에 표시할 숫자의 크기입니다.")]
+        private float oxygenBonusDigitScale = 0.85f;
+
         [Header("룰렛")]
         [SerializeField] private BoxCollider2D handle;
         [SerializeField] private Transform handlePricePosition;
         [SerializeField] private Block[] blocks = new Block[BlockCount];
         [SerializeField] private Sprite[] priceDigits;
-        [SerializeField, Min(0.01f)] private float priceDigitScale = 0.65f;
+        [SerializeField, Min(0.01f)] private float priceDigitScale = 1f;
         [SerializeField] private Transform totalCheckPosition;
 
         [Header("카드")]
@@ -112,6 +124,7 @@ namespace Tycoon
         private readonly List<GameObject> availableCurrencies = new List<GameObject>(5);
         private readonly List<Card> storedCards = new List<Card>(2);
         private readonly GameObject[] pendingItems = new GameObject[BlockCount];
+        private readonly int[] pendingOxygenBonuses = new int[BlockCount];
         private BoxIn inventory;
         private GameObject box;
         private DeliveryPointer boxPointer;
@@ -250,7 +263,7 @@ namespace Tycoon
             }
             if (!useHandle && Array.TrueForAll(blocks, block => block.item == null))
                 return false;
-            if (!BuildPool()) return false;
+            if (!BuildPool(out int buildingCount)) return false;
 
             VillageManagement village = VillageManagement.Instance;
             int cost = useHandle ? handleEnergyPrice : downEnergyPrice;
@@ -267,15 +280,22 @@ namespace Tycoon
             {
                 foreach (Block block in blocks) block.pairSpinsUntilMatch = 0;
                 DrawFullSpinItems();
+                for (int i = 0; i < pendingItems.Length; i++)
+                    pendingOxygenBonuses[i] = DrawOxygenBonus(pendingItems[i], buildingCount);
             }
-            else pendingItems[blockIndex] = DrawDownSpinItem(blockIndex);
+            else
+            {
+                GameObject item = DrawDownSpinItem(blockIndex);
+                pendingItems[blockIndex] = item;
+                pendingOxygenBonuses[blockIndex] = DrawOxygenBonus(item, buildingCount);
+            }
 
             RefreshBoardFeedback();
             StartCoroutine(useHandle ? SpinAll() : SpinBlock(blockIndex, spinSeconds));
             return true;
         }
 
-        private bool BuildPool()
+        private bool BuildPool(out int buildingCount)
         {
             regularPool.Clear();
             foreach (BuildingItem item in buildingItems)
@@ -285,7 +305,7 @@ namespace Tycoon
                     regularPool.Add(item.prefab);
             }
 
-            int buildingCount = regularPool.Count;
+            buildingCount = regularPool.Count;
             if (regularPool.Count > RegularSlots)
                 regularPool.RemoveRange(RegularSlots, regularPool.Count - RegularSlots);
             if (buildingCount > 0 && buildingCount < RegularSlots)
@@ -307,6 +327,25 @@ namespace Tycoon
             while (regularPool.Count < RegularSlots)
                 regularPool.Add(availableCurrencies[UnityEngine.Random.Range(0, availableCurrencies.Count)]);
             return jokerPrefab != null;
+        }
+
+        private int DrawOxygenBonus(GameObject item, int buildingCount)
+        {
+            if (buildingCount < 5 || item == null || item == jokerPrefab || oxygenBonusAmounts == null ||
+                !Array.Exists(buildingItems, entry => entry?.prefab == item && entry.resource != null)) return 0;
+
+            int chance = (Math.Min(buildingCount, RegularSlots) - 4) * 10;
+            if (UnityEngine.Random.Range(0, 100) >= chance) return 0;
+
+            int count = 0;
+            foreach (int amount in oxygenBonusAmounts)
+                if (amount > 0) count++;
+            if (count == 0) return 0;
+
+            int index = UnityEngine.Random.Range(0, count);
+            foreach (int amount in oxygenBonusAmounts)
+                if (amount > 0 && index-- == 0) return amount;
+            return 0;
         }
 
         private void DrawFullSpinItems()
@@ -441,21 +480,26 @@ namespace Tycoon
             for (int i = 0; i < blocks.Length; i++)
             {
                 if ((selection & (1 << i)) == 0 || pendingItems[i] == null) continue;
-                SetBlock(blocks[i], pendingItems[i]);
+                SetBlock(blocks[i], pendingItems[i], pendingOxygenBonuses[i]);
+                blocks[i].storedCardReplacementLocked = false;
                 pendingItems[i] = null;
+                pendingOxygenBonuses[i] = 0;
             }
             RefreshBoardFeedback();
         }
 
-        private void SetBlock(Block block, GameObject item)
+        private void SetBlock(Block block, GameObject item, int oxygenBonus = 0)
         {
             if (block.item != item)
                 foreach (Block other in blocks)
                     if (other != block) other.pairSpinsUntilMatch = 0;
 
             DeliveryView.Remove(block.view);
+            DeliveryView.Remove(block.oxygenBonusView);
             block.item = item;
             block.view = SpawnItem(item, block.itemPosition);
+            block.oxygenBonus = item != null ? oxygenBonus : 0;
+            block.oxygenBonusView = SpawnOxygenBonus(block.oxygenBonusPosition, block.oxygenBonus);
         }
 
         private GameObject SpawnItem(GameObject prefab, Transform anchor)
@@ -475,6 +519,25 @@ namespace Tycoon
             return view;
         }
 
+        private GameObject SpawnOxygenBonus(Transform position, int amount)
+        {
+            if (amount <= 0) return null;
+            GameObject icon = DeliveryView.Spawn(oxygenBonusIconPrefab, position);
+            if (icon == null) return null;
+            icon.transform.localScale = ScaleXY(icon.transform.localScale, 0.48f);
+            float iconBottom = -0.47f;
+            if (icon.TryGetComponent(out SpriteRenderer renderer))
+            {
+                renderer.sortingOrder = 1100;
+                iconBottom = renderer.localBounds.min.y;
+            }
+            float digitScale = Mathf.Max(0.01f, oxygenBonusDigitScale);
+            GameObject number = SpriteNumberLabel.Create(icon.transform, priceDigits, digitScale, compact: true);
+            number.transform.localPosition = new Vector3(0f, iconBottom - 0.005f - 0.225f * digitScale, 0f);
+            number.GetComponent<SpriteNumberLabel>().SetValue(amount.ToString());
+            return icon;
+        }
+
         private void TakeFromBlock(int index, Vector2 screen, int finger)
         {
             Block block = blocks[index];
@@ -482,11 +545,16 @@ namespace Tycoon
 
             GameObject view = DeliveryView.Spawn(itemCardPrefab, transform);
             Transform position = FindCardItemPosition(view.transform);
-            Card card = new Card { view = view, collider = view.GetComponent<BoxCollider2D>(), item = block.item };
+            Card card = new Card
+            {
+                view = view, collider = view.GetComponent<BoxCollider2D>(), item = block.item, oxygenBonus = block.oxygenBonus
+            };
             SpawnItem(card.item, position);
+            GameObject bonus = SpawnOxygenBonus(view.transform, card.oxygenBonus);
+            if (bonus != null) bonus.transform.localPosition = new Vector3(0.43f, 0.4f, 0f);
             DeliveryPointer.Bind(view, (point, id) => TakeFromSlot(card, point, id));
 
-            block.view.SetActive(false);
+            SetBlockViewVisible(block, false);
             if (!BeginCardDrag(card, screen, finger, (_, cancelled) =>
             {
                 if (!cancelled && storedCards.Count < itemCardPositions.Length && Overlaps(card.collider, itemCardSlot))
@@ -498,13 +566,19 @@ namespace Tycoon
                 else
                 {
                     DeliveryView.Remove(card.view);
-                    block.view.SetActive(true);
+                    SetBlockViewVisible(block, true);
                 }
             }))
             {
                 DeliveryView.Remove(card.view);
-                block.view.SetActive(true);
+                SetBlockViewVisible(block, true);
             }
+        }
+
+        private static void SetBlockViewVisible(Block block, bool visible)
+        {
+            block.view.SetActive(visible);
+            if (block.oxygenBonusView != null) block.oxygenBonusView.SetActive(visible);
         }
 
         private void TakeFromSlot(Card card, Vector2 screen, int finger)
@@ -515,7 +589,8 @@ namespace Tycoon
                 Block target = cancelled ? null : FindDropBlock(card, release);
                 if (target != null)
                 {
-                    SetBlock(target, card.item);
+                    SetBlock(target, card.item, card.oxygenBonus);
+                    target.storedCardReplacementLocked = true;
                     storedCards.Remove(card);
                     DeliveryView.Remove(card.view);
                 }
@@ -564,13 +639,19 @@ namespace Tycoon
             {
                 Block block = blocks[i];
                 if (!Overlaps(card.collider, block.surface)) continue;
-                if (Contains(block.surface, screen)) return pendingItems[i] == null ? block : null;
+                if (Contains(block.surface, screen))
+                {
+                    target = i;
+                    break;
+                }
                 float candidate = (card.view.transform.position - block.surface.transform.position).sqrMagnitude;
                 if (candidate >= distance) continue;
                 target = i;
                 distance = candidate;
             }
-            return target >= 0 && pendingItems[target] == null ? blocks[target] : null;
+            return target >= 0 && pendingItems[target] == null && !blocks[target].storedCardReplacementLocked
+                ? blocks[target]
+                : null;
         }
 
         private void CheckMatch()
@@ -588,7 +669,7 @@ namespace Tycoon
 
             packing = true;
             BuildingItem building = Array.Find(buildingItems, entry => entry?.prefab == item);
-            if (building?.resource != null && !TryStoreBox(building.resource))
+            if (building?.resource != null && !TryStoreBox(building.resource, GetPackingOxygenBonus()))
             {
                 packing = false;
                 if (inventory != null && inventory.IsFull) DeliveryMotion.ShakeInsufficientEnergy(handle.transform);
@@ -644,7 +725,14 @@ namespace Tycoon
             return inventory;
         }
 
-        private bool TryStoreBox(Resources resource)
+        private long GetPackingOxygenBonus()
+        {
+            long bonus = 0;
+            foreach (Block block in blocks) bonus += block.oxygenBonus;
+            return bonus;
+        }
+
+        private bool TryStoreBox(Resources resource, long oxygenBonus)
         {
             BoxIn destinationInventory = ResolveInventory();
             Building destination = resource.BuildingPrefab;
@@ -657,7 +745,7 @@ namespace Tycoon
                 quantity = BlockCount,
                 receiptPhotoPrefab = resource.ReceiptPhotoPrefab
             }});
-            if (destinationInventory.CommitReservation(token, receipt)) return true;
+            if (destinationInventory.CommitReservation(token, receipt, oxygenBonus)) return true;
             destinationInventory.ReleaseReservation(token);
             return false;
         }
@@ -711,6 +799,8 @@ namespace Tycoon
         {
             foreach (Block block in blocks)
             {
+                if (block.packingView != null && block.item == null)
+                    block.storedCardReplacementLocked = false;
                 DeliveryView.Remove(block.packingView);
                 block.packingView = null;
             }
