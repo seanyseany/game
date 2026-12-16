@@ -413,6 +413,13 @@ public sealed class SniperSpawnPlayTests
     public IEnumerator SniperHasNoCounterAndKeepsIconClicksSeparateFromDragging()
     {
         Assert.IsNull(sniper.GetComponentInChildren<MutantTrigger>(true));
+        var reticle = icon.transform.Find("Reticle").GetComponentsInChildren<Image>();
+        Assert.IsNotEmpty(reticle);
+        foreach (var part in reticle)
+        {
+            Assert.IsNotNull(part.sprite, part.name);
+            Assert.IsFalse(part.raycastTarget, part.name);
+        }
         var press = new PointerEventData(EventSystem.current)
         {
             pointerPress = icon.gameObject,
@@ -549,7 +556,7 @@ public sealed class SniperSpawnPlayTests
         sniper.OnPointerDown(pointer);
         Physics2D.SyncTransforms();
         var handle = (GameObject)typeof(Sniper).GetField("handle", Private).GetValue(sniper);
-        var shot = handle.GetComponentInChildren<Animator>().GetComponent<Collider2D>();
+        var shot = handle.transform.Find("Sniper aim/Sniper").GetComponent<Collider2D>();
         var offset = shot.bounds.center - handle.GetComponent<Collider2D>().bounds.center;
         pointer.position = Camera.main.WorldToScreenPoint(mutant.GetComponent<Collider2D>().bounds.center - offset);
         sniper.OnPointerUp(pointer);
@@ -571,6 +578,8 @@ public sealed class SniperSpawnPlayTests
         StartCycle();
         icon.onClick.Invoke();
         yield return WaitForGameSeconds(0.4f);
+        for (int i = 1; i <= 3; i++)
+            Assert.IsTrue(Choice(i).gameObject.activeInHierarchy);
         var aim = Object.FindFirstObjectByType<SniperAim>().transform;
         var pointer = new PointerEventData(EventSystem.current) { position = new Vector2(-500f, -500f) };
         var colors = new HashSet<Color>();
@@ -585,14 +594,20 @@ public sealed class SniperSpawnPlayTests
             var group = aim.Find($"sniper{level}");
             var bullet = group.Find("Bullet Pos").GetComponent<SpriteRenderer>();
             Assert.IsFalse(bullet.enabled);
+            Assert.IsNotNull(bullet.sprite);
+            foreach (var renderer in group.GetComponentsInChildren<SpriteRenderer>())
+            {
+                if (renderer == bullet) continue;
+                Assert.IsTrue(renderer.enabled, renderer.name);
+                Assert.IsNotNull(renderer.sprite, renderer.name);
+                Assert.Greater(renderer.bounds.size.sqrMagnitude, 0f, renderer.name);
+            }
             var directions = new HashSet<Vector2Int>();
             for (int i = 0; i < 4; i++)
             {
                 var line = group.Find($"aimLine{i + 1}");
                 Assert.IsNull(line.Find("Line"));
                 var renderer = line.GetComponent<SpriteRenderer>();
-                Assert.IsNotNull(renderer.sprite);
-                Assert.Greater(renderer.bounds.size.sqrMagnitude, 0f);
                 colors.Add(renderer.color);
                 starts[i] = line.localPosition;
                 ends[i] = group.InverseTransformPoint(line.Find("end").position);

@@ -36,6 +36,9 @@ public sealed class SniperAim : MonoBehaviour
         }
     }
 
+    [SerializeField] private Collider2D shotArea;
+    internal Collider2D ShotArea => shotArea;
+
     [Header("Sniper Groups")]
     [SerializeField] private Transform sniper1;
     [SerializeField] private Transform sniper2;

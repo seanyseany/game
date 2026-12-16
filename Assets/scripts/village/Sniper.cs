@@ -10,8 +10,6 @@ using UnityEngine.UI;
 public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IDragHandler,
     IInitializePotentialDragHandler, ICancelHandler
 {
-    private static readonly int Aim = Animator.StringToHash("aim");
-    private static readonly int Fire = Animator.StringToHash("fire");
     internal static Sniper Active { get; private set; }
     private static int lastReleaseFrame = -1;
 
@@ -30,8 +28,6 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
     private GameObject handle;
     private Collider2D handleSurface;
     private BoxCollider2D aimArea;
-    private Collider2D shotArea;
-    private Animator animator;
     private Camera worldCamera;
     private int? pointerId;
     private SniperAim aimEffects;
@@ -106,15 +102,14 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
 
         handle = Instantiate(sniperHandlePrefab);
         handleSurface = handle.GetComponent<Collider2D>();
-        aimArea = handle.transform.Find("Sniper aim")?.GetComponent<BoxCollider2D>();
         aimEffects = handle.GetComponentInChildren<SniperAim>();
-        animator = handle.GetComponentInChildren<Animator>();
-        shotArea = animator != null ? animator.GetComponent<Collider2D>() : null;
-        if (handleSurface == null || shotArea == null)
+        if (handleSurface == null || aimEffects == null || aimEffects.ShotArea == null)
         {
+            Debug.LogError("Sniper handle requires a collider and a SniperAim with a shot area.", sniperHandlePrefab);
             EndSniper();
             return;
         }
+        aimArea = aimEffects.GetComponent<BoxCollider2D>();
 
         MoveHandle(worldCamera.pixelRect.center);
         DeliveryRuntime.Ensure();
@@ -139,8 +134,6 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
         remainingShots = 0;
         aimEffects?.BeginHold();
         MoveHandle(eventData.position);
-        animator.ResetTrigger(Fire);
-        animator.SetTrigger(Aim);
     }
 
     public void OnDrag(PointerEventData eventData)
@@ -170,7 +163,7 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
         remainingShots--;
         nextShotAt = Time.timeAsDouble + 1.0 / Mathf.Max(0.1f, Settings(SelectedLevel).shotsPerSecond);
         Physics2D.SyncTransforms();
-        shotArea.Overlap(shotFilter, overlaps);
+        aimEffects.ShotArea.Overlap(shotFilter, overlaps);
         TryFire(overlaps);
         overlaps.Clear();
     }
@@ -178,8 +171,6 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
     private void TryFire(IReadOnlyList<Collider2D> hits)
     {
         mutantTrigger.TryResolveShot(hits);
-        animator.ResetTrigger(Aim);
-        animator.SetTrigger(Fire);
         aimEffects?.PlayShot();
         shakeStartedAt = Time.timeAsDouble;
     }
@@ -241,7 +232,5 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
         handleSurface = null;
         aimArea = null;
         aimEffects = null;
-        shotArea = null;
-        animator = null;
     }
 }
