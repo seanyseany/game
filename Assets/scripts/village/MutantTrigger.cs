@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
@@ -6,24 +7,69 @@ using UnityEngine;
 [DisallowMultipleComponent]
 public sealed class MutantTrigger : MonoBehaviour
 {
-    [Serializable]
-    private sealed class Wave
+    private const double RiseSeconds = 2.0;
+    private const int VillageScorePerCycle = 10;
+
+    private enum MutantPercent
     {
-        [Min(1)] public int mutantCount = 1;
-        [Min(1)] public int shots = 2;
-        [Min(0), Tooltip("웨이브의 총 마을 점수. 각 뮤턴트를 처치할 때 나눠서 지급합니다.")]
-        public int villageScore = 10;
+        [InspectorName("0%")] None = 0,
+        [InspectorName("10%")] Ten = 10,
+        [InspectorName("20%")] Twenty = 20,
+        [InspectorName("30%")] Thirty = 30,
+        [InspectorName("40%")] Forty = 40,
+        [InspectorName("50%")] Fifty = 50,
+        [InspectorName("60%")] Sixty = 60,
+        [InspectorName("70%")] Seventy = 70,
+        [InspectorName("80%")] Eighty = 80,
+        [InspectorName("90%")] Ninety = 90,
+        [InspectorName("100%")] All = 100
+    }
+
+    [Serializable]
+    private sealed class ContaminationCycle
+    {
+        [Min(0.1f), Tooltip("첫 뮤턴트가 나타나기 전 대기 시간(초)")]
+        public float intervalSeconds = 4f;
+        [Tooltip("전체 혈액 정원에 이 비율을 곱해 반올림한 수만큼 한 주기에 출현합니다.")]
+        public MutantPercent mutantPercent = MutantPercent.Twenty;
+    }
+
+    private sealed class ActiveWave
+    {
+        private readonly int scorePerKill;
+        private readonly int extraScoreKills;
+        public readonly int total;
+        public readonly double startedAt = Time.timeAsDouble;
+        public int spawned;
+        public int Defeated { get; private set; }
+
+        public ActiveWave(int total)
+        {
+            this.total = total;
+            scorePerKill = VillageScorePerCycle / total;
+            extraScoreKills = VillageScorePerCycle % total;
+        }
+
+        public int RecordKill()
+        {
+            Defeated++;
+            return scorePerKill + (Defeated <= extraScoreKills ? 1 : 0);
+        }
     }
 
     private sealed class Target
     {
+        public Vector3? spawnPosition;
+        public Vector3? exitPosition;
+        public float retryAt;
         public CustomerBlood customer;
         public float revealAt;
         public bool revealed;
     }
 
     [SerializeField] private CustomerBlood mutantPrefab;
-    [SerializeField] private List<Wave> waves = new List<Wave>();
+    [SerializeField, Tooltip("모두 처치하면 직전 항목을 제외하고 다음 주기를 무작위로 선택합니다. 시간은 초 단위입니다.")]
+    private List<ContaminationCycle> contaminationCycles = new List<ContaminationCycle>();
     [SerializeField, Tooltip("스폰 후 뮤턴트 모습이 드러나기까지의 최소·최대 시간(초)")]
     private Vector2 spriteChangeSeconds = new Vector2(3f, 6f);
 
@@ -34,86 +80,138 @@ public sealed class MutantTrigger : MonoBehaviour
     [SerializeField] private TMP_FontAsset scoreFont;
 
     private readonly List<Target> targets = new List<Target>();
-    private bool revealedAny;
-    private int scorePerKill;
-    private int extraScoreKills;
-    private int defeatedCount;
+    private ActiveWave activeWave;
+    private int lastCycleIndex = -1;
+    private static readonly ContaminationCycle DefaultCycle = new ContaminationCycle();
 
     public event Action Changed;
-    public int ShotsRemaining { get; private set; }
-    internal int TotalMutants { get; private set; }
-    internal int MutantsRemaining => targets.Count;
-    internal Sprite MutantSprite => mutantPrefab != null ? mutantPrefab.MutantSprite : null;
-    internal bool CanContinueHunt => MutantsRemaining > 0 && ShotsRemaining > 0;
-    public bool CanSnipe => revealedAny && CanContinueHunt;
+    public int MutantsRemaining => targets.Count;
+    public int TotalBloodCount { get; private set; }
+    public float Contamination => TotalBloodCount > 0 ? Mathf.Clamp01((float)MutantsRemaining / TotalBloodCount) : 0f;
+    internal bool HasRevealedMutant => targets.Exists(target => target.revealed);
 
     private void Update()
     {
+        var entrance = EntranceManagement.Instance;
+        SetBloodCapacity(entrance != null ? entrance.BloodCapacity : 0);
         if (targets.Count > 0) UpdateTargets();
     }
 
-    public bool TryTrigger()
+    private void SetBloodCapacity(int capacity)
     {
-        EntranceManagement entrance = EntranceManagement.Instance;
-        if (!isActiveAndEnabled || targets.Count > 0 || entrance == null || entrance.ActiveMutantCount > 0 || mutantPrefab == null ||
-            waves.Count == 0)
-            return false;
-
-        Wave wave = waves[UnityEngine.Random.Range(0, waves.Count)];
-        if (wave == null || wave.mutantCount < 1 || wave.shots < 1) return false;
-
-        var spawned = new List<CustomerBlood>();
-        if (!entrance.TrySpawnMutants(mutantPrefab, wave.mutantCount, spawned)) return false;
-
-        float minDelay = Mathf.Max(0f, Mathf.Min(spriteChangeSeconds.x, spriteChangeSeconds.y));
-        float maxDelay = Mathf.Max(minDelay, Mathf.Max(spriteChangeSeconds.x, spriteChangeSeconds.y));
-        foreach (CustomerBlood customer in spawned)
-        {
-            targets.Add(new Target
-            {
-                customer = customer,
-                revealAt = Time.time + UnityEngine.Random.Range(minDelay, maxDelay)
-            });
-        }
-
-        revealedAny = false;
-        defeatedCount = 0;
-        TotalMutants = targets.Count;
-        int waveScore = Mathf.Max(0, wave.villageScore);
-        scorePerKill = waveScore / wave.mutantCount;
-        extraScoreKills = waveScore % wave.mutantCount;
-        ShotsRemaining = wave.shots;
+        if (TotalBloodCount == capacity) return;
+        TotalBloodCount = capacity;
         Changed?.Invoke();
+    }
+
+    private void OnEnable() => StartCoroutine(RunContaminationCycles());
+
+    private void OnDisable() => StopAllCoroutines();
+
+    private ContaminationCycle NextCycle()
+    {
+        if (contaminationCycles == null || contaminationCycles.Count == 0) return DefaultCycle;
+        int count = contaminationCycles.Count;
+        bool skipLast = count > 1 && lastCycleIndex >= 0 && lastCycleIndex < count;
+        int index = UnityEngine.Random.Range(0, skipLast ? count - 1 : count);
+        if (skipLast && index >= lastCycleIndex) index++;
+        lastCycleIndex = index;
+        return contaminationCycles[index] ?? DefaultCycle;
+    }
+
+    private static float ValidSeconds(float seconds, float fallback) =>
+        seconds >= 0.1f && !float.IsInfinity(seconds) ? seconds : fallback;
+
+    private IEnumerator RunContaminationCycles()
+    {
+        while (true)
+        {
+            if (activeWave == null)
+            {
+                ContaminationCycle cycle = NextCycle();
+                yield return new WaitForSeconds(ValidSeconds(cycle.intervalSeconds, DefaultCycle.intervalSeconds));
+
+                var entrance = EntranceManagement.Instance;
+                if (entrance == null) continue;
+                SetBloodCapacity(entrance.RefreshBloodCapacity());
+                int percent = Mathf.Clamp((int)cycle.mutantPercent, 0, 100);
+                int count = (int)(((long)TotalBloodCount * percent + 50) / 100);
+                if (count == 0) continue;
+                activeWave = new ActiveWave(count);
+            }
+
+            // A temporarily empty village during the rise does not finish the wave.
+            double spacing = activeWave.total > 1 ? RiseSeconds / (activeWave.total - 1) : 0;
+            while (activeWave.spawned < activeWave.total)
+            {
+                double due = activeWave.startedAt + activeWave.spawned * spacing;
+                while (Time.timeAsDouble < due) yield return null;
+                UpdateTargets();
+                var target = new Target();
+                if (!TryPlaceMutant(target))
+                {
+                    yield return new WaitForSeconds(0.5f);
+                    continue;
+                }
+
+                float minDelay = Mathf.Max(0f, Mathf.Min(spriteChangeSeconds.x, spriteChangeSeconds.y));
+                float maxDelay = Mathf.Max(minDelay, Mathf.Max(spriteChangeSeconds.x, spriteChangeSeconds.y));
+                target.revealAt = Time.time + UnityEngine.Random.Range(minDelay, maxDelay);
+                activeWave.spawned++;
+                targets.Add(target);
+                Changed?.Invoke();
+            }
+
+            while (activeWave.Defeated < activeWave.total) yield return null;
+            activeWave = null;
+        }
+    }
+
+    private bool TryPlaceMutant(Target target)
+    {
+        var entrance = EntranceManagement.Instance;
+        if (entrance == null || mutantPrefab == null) return false;
+        target.customer = entrance.SpawnMutant(mutantPrefab, target.spawnPosition, target.exitPosition);
+        if (target.customer == null) return false;
+        target.spawnPosition = target.customer.transform.position;
+        target.exitPosition = null;
         return true;
     }
 
     private void UpdateTargets()
     {
-        bool changed = false;
-        for (int i = targets.Count - 1; i >= 0; i--)
+        // Detach every returned customer before the pool can reuse one for a different target.
+        foreach (Target target in targets)
         {
-            Target target = targets[i];
-            if (target.customer == null || !target.customer.isActiveAndEnabled)
-            {
-                targets.RemoveAt(i);
-                changed = true;
-            }
-            else if (!target.revealed && Time.time >= target.revealAt && target.customer.RevealMutant())
-            {
-                target.revealed = true;
-                revealedAny = true;
-                changed = true;
-            }
+            if (target.customer == null || target.customer.isActiveAndEnabled) continue;
+            target.exitPosition = target.customer.transform.position;
+            target.customer = null;
         }
 
-        if (changed) Changed?.Invoke();
+        foreach (Target target in targets)
+        {
+            if (target.customer == null)
+            {
+                target.revealed = false;
+                if (Time.time < target.retryAt) continue;
+                if (!TryPlaceMutant(target))
+                {
+                    target.retryAt = Time.time + 0.5f;
+                    continue;
+                }
+            }
+
+            // Keep the original reveal deadline across natural departures.
+            if (!target.revealed && Time.time >= target.revealAt)
+                target.revealed = target.customer.RevealMutant();
+        }
     }
 
-    internal void Fire(IReadOnlyList<Collider2D> overlaps)
+    internal bool TryResolveShot(IReadOnlyList<Collider2D> overlaps)
     {
         UpdateTargets();
-        if (!CanSnipe) return;
-        ShotsRemaining--;
+        if (!HasRevealedMutant) return false;
+        int before = targets.Count;
 
         for (int i = targets.Count - 1; i >= 0; i--)
         {
@@ -126,19 +224,19 @@ public sealed class MutantTrigger : MonoBehaviour
                 if (target.customer.TryDestroyMutant())
                 {
                     targets.RemoveAt(i);
-                    int score = scorePerKill + (defeatedCount < extraScoreKills ? 1 : 0);
-                    defeatedCount++;
+                    int score = activeWave.RecordKill();
                     VillageManagement.EnsureInstance().AddVillageScore(score);
-                    ShowKillFeedback(position, score);
+                    ShowKillFeedback(position, score, activeWave.Defeated);
                 }
                 break;
             }
         }
 
-        Changed?.Invoke();
+        if (targets.Count != before) Changed?.Invoke();
+        return true;
     }
 
-    private void ShowKillFeedback(Vector3 position, int score)
+    private void ShowKillFeedback(Vector3 position, int score, int defeatedCount)
     {
         ArcadePopup prefab = defeatedCount switch
         {

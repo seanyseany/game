@@ -41,7 +41,7 @@ namespace Tycoon
 
         internal static GameObject FindUiTarget(Vector2 screen) { return FindUiTargetForPanel(screen, null); }
 
-        private static GameObject FindUiTargetForPanel(Vector2 screen, DeliveryPointer panelTarget)
+        private static GameObject FindUiTargetForPanel(Vector2 screen, DeliveryPointer panelTarget, GameObject ignored = null)
         {
             if (EventSystem.current != null)
             {
@@ -58,7 +58,7 @@ namespace Tycoon
                 {
                     foreach (RaycastResult result in uiHits)
                     {
-                        if (result.module is UnityEngine.UI.GraphicRaycaster)
+                        if (result.gameObject != ignored && result.module is UnityEngine.UI.GraphicRaycaster)
                         {
                             // A building's gauge/label is decoration, not a UI
                             // window. It must not steal that building's long press.
@@ -89,7 +89,7 @@ namespace Tycoon
             return Resolve(screen, out _);
         }
 
-        internal static DeliveryPointer Resolve(Vector2 screen, out GameObject ui)
+        internal static DeliveryPointer Resolve(Vector2 screen, out GameObject ui, GameObject ignored = null)
         {
             DeliveryPointer best = null;
             long bestOrder = long.MinValue;
@@ -115,7 +115,7 @@ namespace Tycoon
                 if (best == null || order > bestOrder || (order == bestOrder && target.transform.IsChildOf(best.transform)))
                 { best = target; bestOrder = order; }
             }
-            ui = FindUiTargetForPanel(screen, best);
+            ui = FindUiTargetForPanel(screen, best, ignored);
             return ui != null ? ui.GetComponentInParent<DeliveryPointer>() : best;
         }
 

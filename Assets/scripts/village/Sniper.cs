@@ -1,45 +1,64 @@
-using System.Collections;
 using System.Collections.Generic;
-using TMPro;
 using Tycoon;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 [DisallowMultipleComponent]
+[DefaultExecutionOrder(-600)]
 [RequireComponent(typeof(Image))]
-public sealed class Sniper : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IDragHandler,
+public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IDragHandler,
     IInitializePotentialDragHandler, ICancelHandler
 {
-    private static readonly int Aim = Animator.StringToHash("aim");
-    private static readonly int Fire = Animator.StringToHash("fire");
-    private static Sniper activeSniper;
+    internal static Sniper Active { get; private set; }
     private static int lastReleaseFrame = -1;
 
-    [SerializeField] private MutantTrigger mutantTrigger;
     [SerializeField] private Button sniperIcon;
-    [SerializeField] private GameObject huntStatus;
-    [SerializeField] private Image mutantIcon;
-    [SerializeField] private TMP_Text mutantCountLabel;
-    [SerializeField] private TMP_Text ammoLabel;
     [SerializeField] private GameObject sniperHandlePrefab;
+
+    [Header("Screen Shake")]
+    [SerializeField, Min(0f), Tooltip("좌우 최대 이동 거리")] private float shakeRange = 0.065f;
+    [SerializeField, Min(0f), Tooltip("초당 좌우 진동 횟수")] private float shakeSpeed = 12f;
+    [SerializeField, Min(0f)] private float shakeDuration = 0.16f;
 
     private readonly List<Collider2D> overlaps = new List<Collider2D>(16);
     private readonly ContactFilter2D shotFilter = new ContactFilter2D { useTriggers = true };
+    private MutantTrigger mutantTrigger;
     private Image inputSurface;
     private GameObject handle;
     private Collider2D handleSurface;
-    private Collider2D shotArea;
-    private Animator animator;
+    private BoxCollider2D aimArea;
     private Camera worldCamera;
     private int? pointerId;
-    private bool firing;
-    private Coroutine closing;
+    private SniperAim aimEffects;
+    private int remainingShots;
+    private double nextShotAt;
+    private double shakeStartedAt = double.NegativeInfinity;
+    private float cameraOffset;
 
-    public static bool BlocksVillageInput => activeSniper != null || lastReleaseFrame == Time.frameCount;
+    public bool CanSnipe => mutantTrigger != null && mutantTrigger.HasRevealedMutant;
+    public static bool BlocksVillageInput => Active != null || lastReleaseFrame == Time.frameCount;
+
+    internal bool CloseForUiPress(GameObject pressed)
+    {
+        if (pressed == null || pressed.transform.IsChildOf(transform)) return false;
+        EndSniper();
+        return true;
+    }
+
+    internal static bool TouchesAim(Collider2D body)
+    {
+        if (Active == null || body == null || !body.isActiveAndEnabled) return false;
+        BoxCollider2D area = Active.aimArea;
+        if (area == null || !area.isActiveAndEnabled) return false;
+
+        ColliderDistance2D contact = area.Distance(body);
+        return contact.isValid && contact.distance <= 0f;
+    }
 
     private void Awake()
     {
+        mutantTrigger = FindFirstObjectByType<MutantTrigger>();
         inputSurface = GetComponent<Image>();
         inputSurface.raycastTarget = false;
     }
@@ -51,13 +70,6 @@ public sealed class Sniper : MonoBehaviour, IPointerDownHandler, IPointerUpHandl
             sniperIcon.onClick.AddListener(ToggleSniper);
             sniperIcon.gameObject.SetActive(true);
         }
-        if (mutantTrigger != null)
-        {
-            mutantTrigger.Changed += RefreshHuntStatus;
-            if (mutantIcon != null && mutantTrigger.MutantSprite != null)
-                mutantIcon.sprite = mutantTrigger.MutantSprite;
-        }
-        RefreshHuntStatus();
     }
 
     private void OnDisable()
@@ -67,78 +79,68 @@ public sealed class Sniper : MonoBehaviour, IPointerDownHandler, IPointerUpHandl
             sniperIcon.onClick.RemoveListener(ToggleSniper);
             sniperIcon.gameObject.SetActive(false);
         }
-        if (mutantTrigger != null) mutantTrigger.Changed -= RefreshHuntStatus;
         EndSniper();
     }
 
     private void OnApplicationFocus(bool hasFocus)
     {
-        if (!hasFocus && pointerId.HasValue) EndSniper();
-    }
-
-    private void RefreshHuntStatus()
-    {
-        if (mutantTrigger == null) return;
-        if (mutantCountLabel != null)
-            mutantCountLabel.SetText("{0}/{1}", mutantTrigger.MutantsRemaining, mutantTrigger.TotalMutants);
-        if (ammoLabel != null)
-            ammoLabel.SetText("AMMO {0}", mutantTrigger.ShotsRemaining);
-
-        if (!mutantTrigger.CanContinueHunt && activeSniper == this && !firing && closing == null)
-        {
-            if (pointerId.HasValue) RemoveHandle();
-            else EndSniper();
-        }
+        if (!hasFocus && Active == this) EndSniper();
     }
 
     private void ToggleSniper()
     {
-        if (activeSniper == this)
+        if (Active == this)
         {
             EndSniper();
             return;
         }
-        if (activeSniper != null || mutantTrigger == null || sniperHandlePrefab == null)
+        if (Active != null || mutantTrigger == null || sniperHandlePrefab == null)
             return;
 
         worldCamera = Camera.main;
         if (worldCamera == null) return;
-        if (!mutantTrigger.CanContinueHunt && !mutantTrigger.TryTrigger()) return;
 
         handle = Instantiate(sniperHandlePrefab);
         handleSurface = handle.GetComponent<Collider2D>();
-        animator = handle.GetComponentInChildren<Animator>();
-        shotArea = animator != null ? animator.GetComponent<Collider2D>() : null;
-        if (handleSurface == null || shotArea == null)
+        aimEffects = handle.GetComponentInChildren<SniperAim>();
+        if (handleSurface == null || aimEffects == null || aimEffects.ShotArea == null)
         {
+            Debug.LogError("Sniper handle requires a collider and a SniperAim with a shot area.", sniperHandlePrefab);
             EndSniper();
             return;
         }
+        aimArea = aimEffects.GetComponent<BoxCollider2D>();
 
         MoveHandle(worldCamera.pixelRect.center);
-        activeSniper = this;
+        DeliveryRuntime.Ensure();
+        Active = this;
         inputSurface.raycastTarget = true;
-        if (huntStatus != null) huntStatus.SetActive(true);
-        RefreshHuntStatus();
+        ShowSelector();
     }
 
-    public void OnInitializePotentialDrag(PointerEventData eventData) => eventData.useDragThreshold = false;
+    public void OnInitializePotentialDrag(PointerEventData eventData)
+    {
+        // The icon is a child of this surface. Finger movement on it must not cancel its click.
+        if (eventData.pointerPress == gameObject) eventData.useDragThreshold = false;
+        else eventData.pointerDrag = null;
+    }
 
     public void OnPointerDown(PointerEventData eventData)
     {
-        if (eventData.button != PointerEventData.InputButton.Left || handle == null || closing != null ||
-            pointerId.HasValue || !mutantTrigger.CanSnipe)
+        if (eventData.button != PointerEventData.InputButton.Left || handle == null || pointerId.HasValue)
             return;
 
         pointerId = eventData.pointerId;
+        remainingShots = 0;
+        aimEffects?.BeginHold();
         MoveHandle(eventData.position);
-        animator.ResetTrigger(Fire);
-        animator.SetTrigger(Aim);
     }
 
     public void OnDrag(PointerEventData eventData)
     {
-        if (pointerId == eventData.pointerId && handle != null) MoveHandle(eventData.position);
+        if (pointerId != eventData.pointerId || handle == null) return;
+        aimEffects?.BeginDrag();
+        MoveHandle(eventData.position);
     }
 
     public void OnPointerUp(PointerEventData eventData)
@@ -147,22 +149,51 @@ public sealed class Sniper : MonoBehaviour, IPointerDownHandler, IPointerUpHandl
             return;
 
         pointerId = null;
-        if (handle == null || !mutantTrigger.CanSnipe)
-        {
-            EndSniper();
-            return;
-        }
+        if (handle == null) return;
+        aimEffects?.EndHold();
         MoveHandle(eventData.position);
-        animator.ResetTrigger(Aim);
-        animator.SetTrigger(Fire);
-        Physics2D.SyncTransforms();
-        shotArea.Overlap(shotFilter, overlaps);
-        firing = true;
-        mutantTrigger.Fire(overlaps);
-        firing = false;
-        overlaps.Clear();
+        if (SelectedLevel == 0) return;
 
-        if (!mutantTrigger.CanContinueHunt) closing = StartCoroutine(CloseAfterFire());
+        remainingShots = SelectedLevel == 1 ? 1 : SelectedLevel == 2 ? Random.Range(2, 4) : 5;
+        FireNext();
+    }
+
+    private void FireNext()
+    {
+        remainingShots--;
+        nextShotAt = Time.timeAsDouble + 1.0 / Mathf.Max(0.1f, Settings(SelectedLevel).shotsPerSecond);
+        Physics2D.SyncTransforms();
+        aimEffects.ShotArea.Overlap(shotFilter, overlaps);
+        TryFire(overlaps);
+        overlaps.Clear();
+    }
+
+    private void TryFire(IReadOnlyList<Collider2D> hits)
+    {
+        mutantTrigger.TryResolveShot(hits);
+        aimEffects?.PlayShot();
+        shakeStartedAt = Time.timeAsDouble;
+    }
+
+    // Undo only our previous offset before camera controls and pointer conversion run.
+    private void Update() => RestoreCamera();
+
+    private void LateUpdate()
+    {
+        if (Active != this) return;
+        // Process the queued shot after EventSystem so a new press always takes priority.
+        if (remainingShots > 0 && Time.timeAsDouble >= nextShotAt) FireNext();
+        float elapsed = (float)(Time.timeAsDouble - shakeStartedAt);
+        if (worldCamera == null || elapsed >= shakeDuration || shakeSpeed <= 0f || shakeRange <= 0f) return;
+        cameraOffset = Mathf.Cos(elapsed * shakeSpeed * Mathf.PI * 2f) * shakeRange * (1f - elapsed / shakeDuration);
+        worldCamera.transform.position += Vector3.right * cameraOffset;
+    }
+
+    private void RestoreCamera()
+    {
+        if (cameraOffset != 0f && worldCamera != null)
+            worldCamera.transform.position -= Vector3.right * cameraOffset;
+        cameraOffset = 0f;
     }
 
     public void OnCancel(BaseEventData eventData) => EndSniper();
@@ -174,24 +205,17 @@ public sealed class Sniper : MonoBehaviour, IPointerDownHandler, IPointerUpHandl
         handle.transform.position = worldPoint - centerOffset;
     }
 
-    private IEnumerator CloseAfterFire()
-    {
-        yield return null;
-        yield return new WaitForSecondsRealtime(animator.GetCurrentAnimatorStateInfo(0).length);
-        closing = null;
-        EndSniper();
-    }
-
     private void EndSniper()
     {
-        if (closing != null) StopCoroutine(closing);
-        closing = null;
+        remainingShots = 0;
+        shakeStartedAt = double.NegativeInfinity;
+        RestoreCamera();
+        HideSelector();
         pointerId = null;
         if (inputSurface != null) inputSurface.raycastTarget = false;
-        if (huntStatus != null) huntStatus.SetActive(false);
-        if (activeSniper == this)
+        if (Active == this)
         {
-            activeSniper = null;
+            Active = null;
             lastReleaseFrame = Time.frameCount;
         }
         RemoveHandle();
@@ -206,7 +230,7 @@ public sealed class Sniper : MonoBehaviour, IPointerDownHandler, IPointerUpHandl
         }
         handle = null;
         handleSurface = null;
-        shotArea = null;
-        animator = null;
+        aimArea = null;
+        aimEffects = null;
     }
 }
