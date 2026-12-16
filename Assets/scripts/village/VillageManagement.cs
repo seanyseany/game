@@ -94,6 +94,8 @@ public partial class VillageManagement : MonoBehaviour
         public int villageLevel = 1;
         public long villageScore;
         public List<int> purchasedPlayerTypes = new List<int> { 1 };
+        public List<int> purchasedSniperLevels = new List<int>();
+        public int selectedSniperLevel = 1;
         public int bankLevel = 1;
         public string selectedWhiteBloodCellId = string.Empty;
         public int selectedArcadeSceneIndex = 0;
@@ -410,6 +412,8 @@ public partial class VillageManagement : MonoBehaviour
         saveData.villageLevel = initial.villageLevel;
         saveData.villageScore = initial.villageScore;
         saveData.purchasedPlayerTypes = new List<int> { 1 };
+        saveData.purchasedSniperLevels = initial.purchasedSniperLevels;
+        saveData.selectedSniperLevel = initial.selectedSniperLevel;
         saveData.selectedArcadePlayerType = -1;
         saveData.selectedWhiteBloodCellId = string.Empty;
         saveData.selectedArcadeSceneIndex = 0;
@@ -532,6 +536,23 @@ public partial class VillageManagement : MonoBehaviour
             return false;
 
         SetCurrentOxygen(saveData.currentOxygen - amount);
+        return true;
+    }
+
+    internal bool TrySelectSniper(int level, int requiredVillageLevel, int price)
+    {
+        if (level < 1 || level > 3 || !IsVillageLevelUnlocked(requiredVillageLevel)) return false;
+        bool owned = saveData.purchasedSniperLevels.Contains(level);
+        int cost = owned ? 0 : Mathf.Max(0, price);
+        if (CurrentOxygen < cost) return false;
+        if (owned && saveData.selectedSniperLevel == level) return true;
+
+        // Persist the debit, unlock and selection together.
+        saveData.currentOxygen -= cost;
+        if (!owned) saveData.purchasedSniperLevels.Add(level);
+        saveData.selectedSniperLevel = level;
+        SaveAndBroadcast(SaveMode.Immediate);
+        if (cost > 0) BroadcastResource(ResourceType.Oxygen);
         return true;
     }
 
@@ -1505,6 +1526,8 @@ public partial class VillageManagement : MonoBehaviour
         saveData.energyCapacity = Mathf.Max(0, saveData.energyCapacity);
         saveData.bankLevel = Mathf.Clamp(saveData.bankLevel, 1, 3);
         saveData.villageLevel = Mathf.Clamp(saveData.villageLevel, 1, MaxVillageLevel);
+        saveData.purchasedSniperLevels ??= new List<int>();
+        saveData.selectedSniperLevel = Mathf.Clamp(saveData.selectedSniperLevel, 1, 3);
         saveData.villageScore = Math.Max(0L, saveData.villageScore);
         if (saveData.purchasedPlayerTypes == null)
             saveData.purchasedPlayerTypes = new List<int>();

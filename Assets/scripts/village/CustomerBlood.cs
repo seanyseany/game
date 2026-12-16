@@ -14,6 +14,8 @@ public class CustomerBlood : MonoBehaviour
     private const float SurpriseDuration = 0.15f;
     private const int MinimumEmojiSortingOrder = 400;
     private const int MutantSortingOrder = 199;
+    private const float MutantAimSpeedMultiplier1 = 1.9f;
+    private const float MutantAimSpeedMultiplier2 = 2.2f;
 
     private static readonly System.Collections.Generic.HashSet<CustomerBlood> ActiveCustomers =
         new System.Collections.Generic.HashSet<CustomerBlood>();
@@ -124,14 +126,28 @@ public class CustomerBlood : MonoBehaviour
     private bool spawnedAsMutant;
     private bool mutantRevealed;
     private bool mutantBeingDestroyed;
+    private float? aimSpeedMultiplier;
     public string SpawnEntryId => spawnEntryId;
     public CustomerBlood SourcePrefab => sourcePrefab;
     public float ReceiveItemSpawnDelay => receiveItemSpawnDelay;
     public bool IsMutant => mutant || spawnedAsMutant;
-    internal Sprite MutantSprite => mutantSprite;
     private bool IsShowingTradeSprite => transitioningToCarry && spriteRenderer != null && receiveItemSprite != null;
     private bool HasSurpriseFeedback => surpriseSprite != null || clickEmojiPrefab != null;
     private float TripTime => Time.time - surpriseWalkPauseTime;
+
+    private float GetWalkStep()
+    {
+        float step = moveSpeed * Time.fixedDeltaTime;
+        if (!mutantRevealed || mutantSprite == null || spriteRenderer == null ||
+            spriteRenderer.sprite != mutantSprite || !Sniper.TouchesAim(bodyCollider))
+        {
+            aimSpeedMultiplier = null;
+            return step;
+        }
+
+        aimSpeedMultiplier ??= Random.Range(0, 2) == 0 ? MutantAimSpeedMultiplier1 : MutantAimSpeedMultiplier2;
+        return step * aimSpeedMultiplier.Value;
+    }
 
     private void Awake()
     {
@@ -162,6 +178,7 @@ public class CustomerBlood : MonoBehaviour
 
     private void OnDisable()
     {
+        aimSpeedMultiplier = null;
         ActiveCustomers.Remove(this);
         CancelLiftTransport();
         if (ownerEntranceManagement != null) ownerEntranceManagement.NotifyCustomerDespawned(this);
@@ -455,6 +472,8 @@ public class CustomerBlood : MonoBehaviour
             return false;
 
         mutantBeingDestroyed = true;
+        // Release the village slot immediately, before the destruction animation finishes.
+        ownerEntranceManagement?.NotifyCustomerDespawned(this);
         ClearSurprise();
         StopAllCoroutines();
         lifeRoutine = null;
@@ -792,7 +811,7 @@ public class CustomerBlood : MonoBehaviour
             if (Vector3.Distance(transform.position, activeMoveTargetPosition) <= 0.03f)
                 break;
 
-            Vector3 next = Vector3.MoveTowards(transform.position, activeMoveTargetPosition, moveSpeed * Time.fixedDeltaTime);
+            Vector3 next = Vector3.MoveTowards(transform.position, activeMoveTargetPosition, GetWalkStep());
             next.z = fixedZ;
             UpdateFacing(next.x - transform.position.x);
             transform.position = next;
@@ -861,7 +880,7 @@ public class CustomerBlood : MonoBehaviour
             if (Vector3.Distance(transform.position, moveTarget) <= 0.03f)
                 break;
 
-            Vector3 next = Vector3.MoveTowards(transform.position, moveTarget, moveSpeed * Time.fixedDeltaTime);
+            Vector3 next = Vector3.MoveTowards(transform.position, moveTarget, GetWalkStep());
             next.z = fixedZ;
             UpdateFacing(next.x - transform.position.x);
             transform.position = next;
@@ -906,6 +925,7 @@ public class CustomerBlood : MonoBehaviour
         spawnedAsMutant = false;
         mutantRevealed = false;
         mutantBeingDestroyed = false;
+        aimSpeedMultiplier = null;
         ClearSatisfactionEmoji();
         ClearSurprise();
         if (moveRoutine != null)
@@ -1418,7 +1438,7 @@ public class CustomerBlood : MonoBehaviour
                     break;
                 }
 
-                Vector3 next = Vector3.MoveTowards(transform.position, moveTarget, moveSpeed * Time.fixedDeltaTime);
+                Vector3 next = Vector3.MoveTowards(transform.position, moveTarget, GetWalkStep());
                 next.z = fixedZ;
                 UpdateFacing(next.x - transform.position.x);
                 transform.position = next;

@@ -78,7 +78,7 @@ namespace Tycoon
             if (Sniper.BlocksVillageInput)
             {
                 if (captured) End(true);
-                return;
+                if (Sniper.Active == null) return;
             }
 
             if (!captured)
@@ -88,10 +88,17 @@ namespace Tycoon
                 Vector2 position = Input.mousePosition;
                 if (Input.touchCount > 0)
                 {
-                    Touch touch = Input.GetTouch(0);
-                    down = touch.phase == TouchPhase.Began;
-                    finger = touch.fingerId;
-                    position = touch.position;
+                    // Another finger can press a menu while the first is still aiming.
+                    int count = Sniper.Active != null ? Input.touchCount : 1;
+                    for (int i = 0; i < count; i++)
+                    {
+                        Touch touch = Input.GetTouch(i);
+                        if (touch.phase != TouchPhase.Began) continue;
+                        down = true;
+                        finger = touch.fingerId;
+                        position = touch.position;
+                        break;
+                    }
                 }
                 else down = Input.GetMouseButtonDown(0);
                 if (!down) return;
@@ -149,7 +156,12 @@ namespace Tycoon
 
         private void Press(Vector2 position, int finger)
         {
-            DeliveryPointer target = DeliveryPointer.Resolve(position, out GameObject ui);
+            // Resolve beneath the full-screen aiming surface before EventSystem dispatches this press.
+            Sniper sniper = Sniper.Active;
+            DeliveryPointer target = DeliveryPointer.Resolve(position, out GameObject ui,
+                sniper != null ? sniper.gameObject : null);
+            GameObject pressed = ui != null ? ui : target != null ? target.gameObject : null;
+            if (sniper != null && !sniper.CloseForUiPress(pressed)) return;
             // Keep consuming this gesture even if its button hides the popup on
             // pointer-down. EventSystem buttons still receive their normal events.
             bool uiGesture = DeliveryModal.IsOpen || target != null || ui != null;
@@ -161,7 +173,7 @@ namespace Tycoon
                 missingPointerSince = -1f;
                 VillagePointerCapture.Acquire(this);
             }
-            DeliveryWindows.NotifyPointerPressed(ui != null ? ui : target != null ? target.gameObject : null, position);
+            DeliveryWindows.NotifyPointerPressed(pressed, position);
             if (target == null || !target.isActiveAndEnabled) return;
             pressTarget = target;
             target.BeginPressScale();

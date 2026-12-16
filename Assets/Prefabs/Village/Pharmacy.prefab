@@ -62,37 +62,33 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Building
   slotId: 
+  requiredVillageLevel: 0
   level: 1
   isPlaced: 1
   isWorking: 1
-  currentSalary: 100
+  currentBoxStock: 100
   level1:
     buildingPrefab: {fileID: 5485766355530698936}
-    oxygenPrice: 10
+    purchaseOxygenCost: 10
     constructionTime: 3
-    totalSalaryCapacity: 100
-    salaryPrice30: 3
-    salaryPrice60: 6
-    salaryPrice100: 8
+    boxStockCapacity: 100
   level1BossPrefab: {fileID: 509734807830568110}
   level2:
     buildingPrefab: {fileID: 4418300215834643755}
-    oxygenPrice: 10
+    purchaseOxygenCost: 10
     constructionTime: 3
-    totalSalaryCapacity: 300
-    salaryPrice30: 6
-    salaryPrice60: 12
-    salaryPrice100: 17
+    boxStockCapacity: 300
   ownerLocalPosition: {x: -0.13, y: -0.52}
   ownerDefaultFacesRight: 0
   customerDefaultFacesRight: 1
   itemPrefab: {fileID: 1387671173567334051, guid: 81db31ab8faac4b90867836a5574d29a, type: 3}
   bossCustomerPointPrefab: {fileID: 8752142357982587261}
   customerPointPrefab: {fileID: 729632771461894932}
-  oxygenValue: 5
-  level1WorkTickSeconds: 6
-  level2WorkTickSeconds: 3
-  customerSalaryCost: 2
+  villageScorePerTrade: 5
+  level1StockConsumptionIntervalSeconds: 7
+  level2StockConsumptionIntervalSeconds: 6
+  stockConsumedPerCustomer: 2
+  customerPointRequiredTag: CustomerPoint
   line1LocalX: -0.6
   line2LocalX: -1.2
   line1PointPrefab: {fileID: 7545261621302277176}
@@ -101,13 +97,12 @@ MonoBehaviour:
   ownerPatrolToPointPrefab: {fileID: 3636782832457468496}
   bottomAnchor: {fileID: 7719310449105862222}
   uiAnchor: {fileID: 2972922043967691947}
-  salaryControlledPrefabs:
+  stockControlledPrefabs:
   - {fileID: 8420100453853136253}
   - {fileID: 8488779384146427220}
-  customerPointRequiredTag: CustomerPoint
-  salaryStatusBar: {fileID: 7875769375700562018}
-  salaryStatusBarLevel1Anchor: {fileID: 8436600076502118807}
-  salaryStatusBarLevel2Anchor: {fileID: 4607570235926426503}
+  boxStockGauge: {fileID: 7875769375700562018}
+  boxStockGaugeLevel1Anchor: {fileID: 8436600076502118807}
+  boxStockGaugeLevel2Anchor: {fileID: 4607570235926426503}
 --- !u!61 &4604449686712564449
 BoxCollider2D:
   m_ObjectHideFlags: 0
