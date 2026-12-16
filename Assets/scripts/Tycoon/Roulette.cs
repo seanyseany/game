@@ -70,6 +70,7 @@ namespace Tycoon
         [Header("가격 · 확률")]
         [SerializeField, Min(0)] private int handleEnergyPrice = 3;
         [SerializeField, Min(0)] private int downEnergyPrice = 1;
+        [Tooltip("보관함에 조커가 2개 있으면 조커가 나오지 않습니다. 룰렛판에는 조커가 최대 2개까지 나옵니다.")]
         [SerializeField, Range(0f, 100f)] private float jokerPercent = 5f;
         [Tooltip("전체 회전에서 조커 없이 같은 아이템 3개가 나올 확률입니다. 그 외 회전에는 각 칸에 Joker Percent를 적용합니다.")]
         [SerializeField, Range(0f, 100f)] private float fullSpinMatchPercent = 5f;
@@ -122,6 +123,7 @@ namespace Tycoon
 
         private readonly List<GameObject> regularPool = new List<GameObject>(RegularSlots);
         private readonly List<GameObject> availableCurrencies = new List<GameObject>(5);
+        private int poolBuildingCount;
         private readonly List<Card> storedCards = new List<Card>(2);
         private readonly GameObject[] pendingItems = new GameObject[BlockCount];
         private readonly int[] pendingOxygenBonuses = new int[BlockCount];
@@ -151,6 +153,8 @@ namespace Tycoon
 
         private bool Busy => spinningBlocks != 0 || packing || draggedCard != null;
         private bool CanPack => isActiveAndEnabled && boxRaised && backgroundMotion == null && !Busy;
+        private bool HasTwoStoredJokers => storedCards.Count == 2 &&
+            storedCards[0].item == jokerPrefab && storedCards[1].item == jokerPrefab;
 
         private void Awake()
         {
@@ -263,7 +267,7 @@ namespace Tycoon
             }
             if (!useHandle && Array.TrueForAll(blocks, block => block.item == null))
                 return false;
-            if (!BuildPool(out int buildingCount)) return false;
+            if (!BuildPool(out poolBuildingCount)) return false;
 
             VillageManagement village = VillageManagement.Instance;
             int cost = useHandle ? handleEnergyPrice : downEnergyPrice;
@@ -281,13 +285,13 @@ namespace Tycoon
                 foreach (Block block in blocks) block.pairSpinsUntilMatch = 0;
                 DrawFullSpinItems();
                 for (int i = 0; i < pendingItems.Length; i++)
-                    pendingOxygenBonuses[i] = DrawOxygenBonus(pendingItems[i], buildingCount);
+                    pendingOxygenBonuses[i] = DrawOxygenBonus(pendingItems[i], poolBuildingCount);
             }
             else
             {
                 GameObject item = DrawDownSpinItem(blockIndex);
                 pendingItems[blockIndex] = item;
-                pendingOxygenBonuses[blockIndex] = DrawOxygenBonus(item, buildingCount);
+                pendingOxygenBonuses[blockIndex] = DrawOxygenBonus(item, poolBuildingCount);
             }
 
             RefreshBoardFeedback();
@@ -300,8 +304,8 @@ namespace Tycoon
             regularPool.Clear();
             foreach (BuildingItem item in buildingItems)
             {
-                if (item?.prefab != null && item.resource != null && !regularPool.Contains(item.prefab) &&
-                    DeliveryView.HasReadyBuilding(item.resource.BuildingPrefab))
+                if (item?.prefab != null && item.prefab != jokerPrefab && item.resource != null &&
+                    !regularPool.Contains(item.prefab) && DeliveryView.HasReadyBuilding(item.resource.BuildingPrefab))
                     regularPool.Add(item.prefab);
             }
 
@@ -322,7 +326,8 @@ namespace Tycoon
 
             availableCurrencies.Clear();
             foreach (CurrencyItem item in currencyItems)
-                if (item?.prefab != null && !availableCurrencies.Contains(item.prefab)) availableCurrencies.Add(item.prefab);
+                if (item?.prefab != null && item.prefab != jokerPrefab && !availableCurrencies.Contains(item.prefab))
+                    availableCurrencies.Add(item.prefab);
             if (regularPool.Count < RegularSlots && availableCurrencies.Count == 0) return false;
             while (regularPool.Count < RegularSlots)
                 regularPool.Add(availableCurrencies[UnityEngine.Random.Range(0, availableCurrencies.Count)]);
@@ -352,20 +357,20 @@ namespace Tycoon
         {
             if (fullSpinMatchPercent >= 100f || UnityEngine.Random.value * 100f < fullSpinMatchPercent)
             {
-                GameObject match = regularPool[UnityEngine.Random.Range(0, RegularSlots)];
-                Array.Fill(pendingItems, match);
+                Array.Fill(pendingItems, DrawRegularItem());
                 return;
             }
 
+            bool allowJoker = !HasTwoStoredJokers;
             for (int i = 0; i < pendingItems.Length; i++)
-                pendingItems[i] = DrawItem(UnityEngine.Random.value, UnityEngine.Random.Range(0, RegularSlots));
+                pendingItems[i] = DrawItem(allowJoker);
 
             GameObject first = pendingItems[0];
-            if (first == jokerPrefab || pendingItems[1] != first || pendingItems[2] != first) return;
+            if (pendingItems[1] != first || pendingItems[2] != first) return;
 
-            // Keep the Joker rolls and replace one regular item to enforce the configured triple chance.
+            // Break accidental triples at a random position so no slot is biased against Jokers.
             int replacementIndex = UnityEngine.Random.Range(0, pendingItems.Length);
-            pendingItems[replacementIndex] = DrawOtherRegularItem(first) ?? jokerPrefab;
+            pendingItems[replacementIndex] = DrawOtherRegularItem(first) ?? (allowJoker ? jokerPrefab : first);
         }
 
         private GameObject DrawOtherRegularItem(GameObject excluded)
@@ -398,7 +403,7 @@ namespace Tycoon
             if (pair == null || pair == jokerPrefab)
             {
                 block.pairSpinsUntilMatch = 0;
-                return DrawItem(UnityEngine.Random.value, UnityEngine.Random.Range(0, RegularSlots));
+                return DrawItem(!HasTwoStoredJokers && !HasTwoOtherJokers(blockIndex));
             }
 
             if (block.pairSpinsUntilMatch == 0)
@@ -412,9 +417,21 @@ namespace Tycoon
             return pair;
         }
 
-        private GameObject DrawItem(float roll, int slot)
+        private GameObject DrawRegularItem() => regularPool[UnityEngine.Random.Range(0, regularPool.Count)];
+
+        private GameObject DrawItem(bool allowJoker)
         {
-            return (jokerPercent >= 100f || roll * 100f < jokerPercent) ? jokerPrefab : regularPool[slot];
+            if (allowJoker && (jokerPercent >= 100f || UnityEngine.Random.value * 100f < jokerPercent))
+                return jokerPrefab;
+            return DrawRegularItem();
+        }
+
+        private bool HasTwoOtherJokers(int index)
+        {
+            // Other spins can have a result before their animation finishes.
+            for (int i = 0; i < blocks.Length; i++)
+                if (i != index && (pendingItems[i] ?? blocks[i].item) != jokerPrefab) return false;
+            return true;
         }
 
         private GameObject GetPairItem(int rollingIndex)
@@ -480,6 +497,12 @@ namespace Tycoon
             for (int i = 0; i < blocks.Length; i++)
             {
                 if ((selection & (1 << i)) == 0 || pendingItems[i] == null) continue;
+                // A second Joker may have been stored while this slot was spinning.
+                if (pendingItems[i] == jokerPrefab && HasTwoStoredJokers)
+                {
+                    pendingItems[i] = DrawRegularItem();
+                    pendingOxygenBonuses[i] = DrawOxygenBonus(pendingItems[i], poolBuildingCount);
+                }
                 SetBlock(blocks[i], pendingItems[i], pendingOxygenBonuses[i]);
                 blocks[i].storedCardReplacementLocked = false;
                 pendingItems[i] = null;
@@ -649,9 +672,9 @@ namespace Tycoon
                 target = i;
                 distance = candidate;
             }
-            return target >= 0 && pendingItems[target] == null && !blocks[target].storedCardReplacementLocked
-                ? blocks[target]
-                : null;
+            if (target < 0 || pendingItems[target] != null || blocks[target].storedCardReplacementLocked) return null;
+            if (card.item == jokerPrefab && HasTwoOtherJokers(target)) return null;
+            return blocks[target];
         }
 
         private void CheckMatch()
@@ -709,7 +732,7 @@ namespace Tycoon
                 if (matchingItem != null && item != matchingItem) return null;
                 matchingItem = item;
             }
-            return matchingItem != null ? matchingItem : jokerPrefab;
+            return matchingItem;
         }
 
         private BoxIn ResolveInventory()
