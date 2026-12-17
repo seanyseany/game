@@ -365,45 +365,50 @@ public sealed class SniperSpawnPlayTests
     public IEnumerator ContaminationRisesGraduallyWithSniperClosedAndTracksKillsAndDepartures()
     {
         var entrance = EntranceManagement.Instance;
-        var panel = Object.FindFirstObjectByType<BloodContaminationUI>();
+        var panel = Object.FindFirstObjectByType<ContaminationUI>();
         Assert.IsNotNull(panel);
-        foreach (var graphic in panel.GetComponentsInChildren<Graphic>())
+        foreach (var graphic in panel.GetComponentsInChildren<Graphic>(true))
             Assert.IsFalse(graphic.raycastTarget);
-        var left = (RectTransform)panel.transform.Find("Blood Gauge/Purity");
-        var right = (RectTransform)panel.transform.Find("Blood Gauge/Contamination");
-        Assert.Less(panel.transform.Find("Purity Percent").position.x,
-            panel.transform.Find("Contamination Percent").position.x);
-        var yellow = right.GetComponent<Image>().color;
-        var red = left.GetComponent<Image>().color;
-        Assert.IsTrue(yellow.r > 0.9f && yellow.g > 0.7f && yellow.b < 0.3f);
-        Assert.IsTrue(red.r > 0.8f && red.g < 0.3f && red.b < 0.3f);
+        Assert.AreEqual("CanvasDynamic", panel.transform.parent.name);
+        Assert.AreEqual("Contamination UI", panel.name);
+        Assert.AreEqual(4, panel.transform.childCount);
+        var customerIcon = panel.transform.Find("Customer").gameObject;
+        var mutantIcon = panel.transform.Find("mutant").gameObject;
+        var iconScale = mutantIcon.transform.localScale;
+        Assert.IsNotNull(customerIcon.GetComponent<Image>().sprite);
+        Assert.IsNotNull(mutantIcon.GetComponent<Image>().sprite);
+        var customerNum = panel.transform.Find("customer num").GetComponent<TMPro.TMP_Text>();
+        var mutantNum = panel.transform.Find("mutant num").GetComponent<TMPro.TMP_Text>();
+        Assert.AreEqual(2, panel.GetComponentsInChildren<TMPro.TMP_Text>(true).Length);
 
-        void Check(int count, int percent)
+        void Check(int count)
         {
             Assert.AreEqual(count, trigger.MutantsRemaining);
             Assert.AreEqual(count, entrance.ActiveMutantCount);
-            Assert.AreEqual(1f - count / 17f, left.anchorMax.x, 0.00001f);
-            Assert.AreEqual(left.anchorMax.x, right.anchorMin.x);
-            Assert.AreEqual(0f, left.anchorMin.x);
-            Assert.AreEqual(1f, right.anchorMax.x);
-            Assert.AreEqual($"오염도 {percent}%", panel.transform.Find("Contamination Percent").GetComponent<TMPro.TMP_Text>().text);
-            Assert.AreEqual($"순수도 {100 - percent}%", panel.transform.Find("Purity Percent").GetComponent<TMPro.TMP_Text>().text);
-            Assert.AreEqual($"{count}/17", panel.transform.Find("Mutant Count").GetComponent<TMPro.TMP_Text>().text);
+            Assert.AreEqual(count / 17f, trigger.Contamination, 0.00001f);
+            Assert.IsTrue(customerIcon.activeInHierarchy);
+            Assert.IsTrue(customerNum.gameObject.activeInHierarchy);
+            Assert.AreEqual(count > 0, mutantIcon.activeInHierarchy);
+            Assert.AreEqual(count > 0, mutantNum.gameObject.activeInHierarchy);
+            if (count > 0) Assert.AreEqual(count.ToString(), mutantNum.text);
+            Assert.AreEqual(entrance.NormalCustomerCount.ToString(), customerNum.text);
         }
 
         StartCycle(0.3f, 70);
         icon.onClick.Invoke();
-        Check(0, 0);
+        Check(0);
         icon.onClick.Invoke();
         yield return WaitForGameSeconds(0.2f);
-        Check(0, 0);
+        Check(0);
         yield return WaitForGameSeconds(0.16f);
-        Check(1, 6);
+        Check(1);
+        Assert.That(mutantIcon.transform.localScale.magnitude, Is.GreaterThan(0f).And.LessThan(iconScale.magnitude));
         sniper.enabled = false;
         yield return WaitForGameSeconds(0.95f);
-        Check(6, 35);
+        Check(6);
+        Assert.AreEqual(iconScale, mutantIcon.transform.localScale);
         yield return WaitForGameSeconds(1.2f);
-        Check(12, 71);
+        Check(12);
 
         sniper.enabled = true;
         icon.onClick.Invoke();
@@ -411,11 +416,14 @@ public sealed class SniperSpawnPlayTests
         var mutant = System.Array.Find(customers, c => c.IsMutant);
         var fire = typeof(Sniper).GetMethod("TryFire", Private);
         fire.Invoke(sniper, new object[] { new[] { Hitbox(mutant) } });
-        Check(11, 65);
+        Check(11);
         foreach (var customer in customers)
             if (customer.IsMutant && customer != mutant) entrance.RecycleCustomer(customer);
-        yield return null;
-        Check(11, 65);
+        // Recycled mutants still count while waiting for the next spawn update.
+        Assert.AreEqual("11", mutantNum.text);
+        Assert.IsTrue(mutantIcon.activeInHierarchy);
+        yield return WaitForGameSeconds(0.05f);
+        Check(11);
         icon.onClick.Invoke();
     }
 
@@ -423,19 +431,29 @@ public sealed class SniperSpawnPlayTests
     public IEnumerator PercentageTargetsUseTotalBloodCapacityWithoutStacking()
     {
         var management = Object.FindFirstObjectByType<CustomerBloodManagement>();
-        var panel = Object.FindFirstObjectByType<BloodContaminationUI>();
-        var countLabel = panel.transform.Find("Mutant Count").GetComponent<TMPro.TMP_Text>();
-        var percentLabel = panel.transform.Find("Contamination Percent").GetComponent<TMPro.TMP_Text>();
-        var purityLabel = panel.transform.Find("Purity Percent").GetComponent<TMPro.TMP_Text>();
+        var panel = Object.FindFirstObjectByType<ContaminationUI>();
+        var countLabel = panel.transform.Find("mutant num").GetComponent<TMPro.TMP_Text>();
+        var customerLabel = panel.transform.Find("customer num").GetComponent<TMPro.TMP_Text>();
+        var mutantIcon = panel.transform.Find("mutant").gameObject;
+        var iconRect = (RectTransform)mutantIcon.transform;
+        var iconScale = new Vector3(0.7f, 1.2f, 1f);
+        panel.enabled = false;
+        countLabel.fontSize = 32f;
+        customerLabel.fontSize = 25f;
+        iconRect.localScale = iconScale;
+        panel.enabled = true;
+        Assert.AreEqual(iconScale, iconRect.localScale);
         var firstEntry = management.GetAvailableEntries()[0];
 
         firstEntry.count += 20 - management.GetMaxActiveCustomerCount();
         StartCycle(0.1f, 50);
         yield return WaitForGameSeconds(2.5f);
         Assert.AreEqual(10, EntranceManagement.Instance.ActiveMutantCount);
-        Assert.AreEqual("10/20", countLabel.text);
-        Assert.AreEqual("오염도 50%", percentLabel.text);
-        Assert.AreEqual("순수도 50%", purityLabel.text);
+        Assert.AreEqual("10", countLabel.text);
+        Assert.AreEqual(32f, countLabel.fontSize);
+        Assert.AreEqual(25f, customerLabel.fontSize);
+        Assert.AreEqual(iconScale, iconRect.localScale);
+        Assert.AreEqual(0.5f, trigger.Contamination, 0.00001f);
 
         icon.onClick.Invoke();
         var hits = new List<Collider2D>();
@@ -443,14 +461,27 @@ public sealed class SniperSpawnPlayTests
             if (customer.IsMutant) hits.Add(Hitbox(customer));
         typeof(Sniper).GetMethod("TryFire", Private).Invoke(sniper, new object[] { hits });
         Assert.AreEqual(0, trigger.MutantsRemaining);
+        Assert.IsFalse(countLabel.gameObject.activeInHierarchy);
+        Assert.IsTrue(customerLabel.gameObject.activeInHierarchy);
         icon.onClick.Invoke();
+        trigger.enabled = false;
+        yield return WaitForGameSeconds(0.08f);
+        Assert.IsTrue(mutantIcon.activeInHierarchy);
+        Assert.That(iconRect.localScale.x, Is.GreaterThan(0f).And.LessThan(iconScale.x));
+        yield return WaitForGameSeconds(0.15f);
+        Assert.IsFalse(mutantIcon.activeInHierarchy);
+        Assert.AreEqual(iconScale, iconRect.localScale);
         firstEntry.count += 10;
         StartCycle(0.1f, 90);
         yield return WaitForGameSeconds(2.5f);
         Assert.AreEqual(27, EntranceManagement.Instance.ActiveMutantCount);
-        Assert.AreEqual("27/30", countLabel.text);
-        Assert.AreEqual("오염도 90%", percentLabel.text);
-        Assert.AreEqual("순수도 10%", purityLabel.text);
+        Assert.AreEqual("27", countLabel.text);
+        Assert.IsTrue(mutantIcon.activeInHierarchy);
+        Assert.IsTrue(countLabel.gameObject.activeInHierarchy);
+        Assert.AreEqual(iconScale, iconRect.localScale);
+        Assert.AreEqual(32f, countLabel.fontSize);
+        Assert.AreEqual(25f, customerLabel.fontSize);
+        Assert.AreEqual(0.9f, trigger.Contamination, 0.00001f);
     }
 
     [UnityTest]
@@ -732,6 +763,41 @@ public sealed class SniperSpawnPlayTests
     }
 
     [UnityTest]
+    public IEnumerator AimBodyFollowsMainLinesAtEveryLevel()
+    {
+        VillageManagement.Instance.SetVillageProgress(3, 0);
+        VillageManagement.Instance.SetCurrentOxygen(100);
+        StartCycle();
+        icon.onClick.Invoke();
+        yield return WaitForGameSeconds(0.4f);
+        var aim = Object.FindFirstObjectByType<SniperAim>();
+        var settings = new SerializedObject(aim);
+        var sample = typeof(SniperAim).GetMethod("SampleLines", Private);
+        for (int level = 1; level <= 3; level++)
+        {
+            if (sniper.SelectedLevel != level) Choice(level).onClick.Invoke();
+            var group = aim.transform.Find($"sniper{level}");
+            var body = group.Find("aimBody");
+            var scale = body.localScale;
+            var line = group.Find("aimLine1");
+            float distance = Vector3.Distance(line.Find("start").localPosition, line.Find("end").localPosition);
+            float outward = distance / settings.FindProperty("startSpeed").floatValue;
+            float inward = distance / settings.FindProperty("endSpeed").floatValue;
+
+            // Sample the turnaround exactly, even when it falls between frames.
+            void CheckScale(float elapsed, float factor)
+            {
+                sample.Invoke(aim, new object[] { elapsed });
+                Assert.That(Vector3.Distance(scale * factor, body.localScale), Is.LessThan(0.0001f), group.name);
+            }
+            CheckScale(outward * 0.5f, 1.025f);
+            CheckScale(outward, 1.05f);
+            CheckScale(outward + inward * 0.5f, 1.025f);
+            CheckScale(outward + inward, 1f);
+        }
+    }
+
+    [UnityTest]
     public IEnumerator SingleShotAndBurstShakeTheCameraBeforeAnyMutantSpawns()
     {
         VillageManagement.Instance.SetVillageProgress(3, 0);
@@ -780,6 +846,8 @@ public sealed class SniperSpawnPlayTests
         var rest = aim.localPosition;
         var line = aim.Find("sniper1/aimLine1");
         var start = line.localPosition;
+        var body = aim.Find("sniper1/aimBody");
+        var bodyScale = body.localScale;
         var bullet = aim.Find("sniper1/Bullet Pos").GetComponent<SpriteRenderer>();
         var scale = bullet.transform.localScale;
         Assert.IsNotNull(line.GetComponent<SpriteRenderer>().sprite);
@@ -803,14 +871,17 @@ public sealed class SniperSpawnPlayTests
         Assert.AreEqual(scale, bullet.transform.localScale);
         yield return WaitForGameSeconds(0.05f);
         Assert.Greater(line.localPosition.y, start.y);
+        Assert.Greater(body.localScale.x, bodyScale.x);
         Assert.Less(bullet.transform.localScale.x, scale.x);
         Assert.That(Mathf.Abs(camera.position.x - center.x), Is.InRange(0.001f, 0.0651f));
         sniper.OnPointerDown(pointer);
         sniper.OnPointerUp(pointer);
         Assert.AreEqual(start, line.localPosition);
+        Assert.AreEqual(bodyScale, body.localScale);
         Assert.AreEqual(scale, bullet.transform.localScale);
         yield return WaitForGameSeconds(0.25f);
         Assert.AreEqual(start, line.localPosition);
+        Assert.AreEqual(bodyScale, body.localScale);
         Assert.IsFalse(bullet.enabled);
         Assert.That(camera.position.x, Is.EqualTo(center.x).Within(0.001f));
     }

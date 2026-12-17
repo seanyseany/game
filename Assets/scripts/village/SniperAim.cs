@@ -11,7 +11,7 @@ public sealed class SniperAim : MonoBehaviour
         private readonly Vector3 origin;
         private readonly Vector3 start;
         private readonly Vector3 end;
-        private readonly float distance;
+        public readonly float Distance;
 
         public AimLine(Transform line, Transform from, Transform to)
         {
@@ -21,17 +21,18 @@ public sealed class SniperAim : MonoBehaviour
             var local = Matrix4x4.TRS(origin, line.localRotation, line.localScale);
             start = local.MultiplyPoint3x4(from.localPosition);
             end = local.MultiplyPoint3x4(to.localPosition);
-            distance = Vector3.Distance(from.localPosition, to.localPosition);
+            Distance = Vector3.Distance(from.localPosition, to.localPosition);
         }
 
         public void Restore() => line.localPosition = origin;
 
-        public bool Sample(float seconds, float outwardSpeed, float returnSpeed)
+        public bool Sample(float seconds, float outwardSpeed, float returnSpeed, out float progress)
         {
-            float outwardTime = distance / outwardSpeed;
+            float outwardTime = Distance / outwardSpeed;
             float travel = seconds < outwardTime ? seconds * outwardSpeed
-                : distance - (seconds - outwardTime) * returnSpeed;
-            line.localPosition = distance > 0f ? Vector3.Lerp(start, end, travel / distance) : start;
+                : Distance - (seconds - outwardTime) * returnSpeed;
+            progress = Distance > 0f ? Mathf.Clamp01(travel / Distance) : 0f;
+            line.localPosition = Vector3.Lerp(start, end, progress);
             return seconds < outwardTime || travel > 0f;
         }
     }
@@ -62,6 +63,8 @@ public sealed class SniperAim : MonoBehaviour
 
     private readonly List<AimLine> aimLines = new List<AimLine>(4);
     private Transform activeGroup;
+    private Transform aimBody;
+    private Vector3 bodyScale;
     private SpriteRenderer bulletPos;
     private Vector3 restPosition;
     private Vector3 bulletScale;
@@ -96,6 +99,8 @@ public sealed class SniperAim : MonoBehaviour
         shotTime = double.NegativeInfinity;
         foreach (AimLine line in aimLines) line.Restore();
         aimLines.Clear();
+        if (aimBody != null) aimBody.localScale = bodyScale;
+        aimBody = null;
         if (bulletPos != null)
         {
             bulletPos.enabled = false;
@@ -108,6 +113,12 @@ public sealed class SniperAim : MonoBehaviour
 
         foreach (Transform child in activeGroup)
         {
+            if (child.name == "aimBody")
+            {
+                aimBody = child;
+                bodyScale = child.localScale;
+                continue;
+            }
             if (child.name == "Bullet Pos")
             {
                 bulletPos = child.GetComponent<SpriteRenderer>();
@@ -161,7 +172,17 @@ public sealed class SniperAim : MonoBehaviour
         bool moving = false;
         float outward = Mathf.Max(0.01f, startSpeed);
         float inward = Mathf.Max(0.01f, endSpeed);
-        foreach (AimLine line in aimLines) moving |= line.Sample(elapsed, outward, inward);
+        // Follow the main lines through the full stroke, even when shorter accents finish early.
+        float longest = 0f;
+        float bodyProgress = 0f;
+        foreach (AimLine line in aimLines)
+        {
+            moving |= line.Sample(elapsed, outward, inward, out float progress);
+            if (line.Distance <= longest) continue;
+            longest = line.Distance;
+            bodyProgress = progress;
+        }
+        if (aimBody != null) aimBody.localScale = bodyScale * Mathf.Lerp(1f, 1.05f, bodyProgress);
         return moving;
     }
 
