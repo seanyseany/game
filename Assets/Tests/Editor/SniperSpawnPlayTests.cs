@@ -142,6 +142,117 @@ public sealed class SniperSpawnPlayTests
         Assert.IsFalse(Sniper.BlocksVillageInput);
     }
 
+    // Advance one walking step at a time so render frame timing cannot affect the ratio.
+    private static float WalkOneStep(CustomerBlood customer)
+    {
+        Physics2D.SyncTransforms();
+        Vector3 start = customer.transform.position;
+        IEnumerator route = customer.MoveDirectToPointRoutine(start + Vector3.right * 5f);
+        Assert.IsTrue(route.MoveNext());
+        Assert.IsTrue(((IEnumerator)route.Current).MoveNext());
+        return customer.transform.position.x - start.x;
+    }
+
+    private static Collider2D Hitbox(CustomerBlood customer) =>
+        customer.transform.Find("Visual").GetComponent<Collider2D>();
+
+    [UnityTest]
+    public IEnumerator JumpMovesOnlyTheShotTargetAndKeepsTheBoostWithADifferentSprite()
+    {
+        StartCycle();
+        yield return WaitForGameSeconds(0.5f);
+        var mutant = System.Array.Find(Object.FindObjectsByType<CustomerBlood>(FindObjectsSortMode.None), c => c.IsMutant);
+        mutant.StopAllCoroutines();
+        var body = mutant.GetComponent<Collider2D>();
+        var hitbox = Hitbox(mutant);
+        var visual = hitbox.GetComponent<SpriteRenderer>();
+        var settings = new SerializedObject(mutant);
+        var jump = (Sprite)settings.FindProperty("walkingSprite").objectReferenceValue;
+        settings.FindProperty("jumpSprite").objectReferenceValue = jump;
+        settings.FindProperty("jumpIntervalMin").floatValue = 0f;
+        settings.FindProperty("jumpIntervalMax").floatValue = 0f;
+        settings.ApplyModifiedPropertiesWithoutUndo();
+        float baseline = WalkOneStep(mutant);
+        float groundY = mutant.transform.position.y;
+        icon.onClick.Invoke();
+        var handle = (GameObject)typeof(Sniper).GetField("handle", Private).GetValue(sniper);
+        var shot = handle.transform.Find("Sniper aim/Sniper").GetComponent<Collider2D>();
+        Physics2D.SyncTransforms();
+        handle.transform.position += body.bounds.center - shot.bounds.center;
+        float boosted = WalkOneStep(mutant);
+        Assert.Greater(boosted, baseline);
+        yield return WaitForGameSeconds(0.15f);
+        Assert.AreSame(jump, visual.sprite);
+        Assert.That(WalkOneStep(mutant), Is.EqualTo(boosted).Within(0.00001f));
+        Physics2D.SyncTransforms();
+        Assert.AreEqual(groundY, mutant.transform.position.y);
+        Assert.Greater(hitbox.bounds.center.y, body.bounds.center.y + 0.25f);
+
+        void FireAt(Collider2D target)
+        {
+            handle.transform.position += target.bounds.center - shot.bounds.center;
+            Physics2D.SyncTransforms();
+            Assert.IsTrue(shot.Distance(target).isOverlapped);
+            typeof(Sniper).GetMethod("FireNext", Private).Invoke(sniper, null);
+        }
+
+        FireAt(body);
+        Assert.AreEqual(1, trigger.MutantsRemaining);
+        FireAt(hitbox);
+        Assert.AreEqual(0, trigger.MutantsRemaining);
+        Assert.IsFalse(hitbox.enabled);
+        Assert.AreEqual(Vector3.zero, visual.transform.localPosition);
+    }
+
+    [UnityTest]
+    public IEnumerator JumpWaitUsesBoostedStepsAndLandingOrBoardingResetsTheVisual()
+    {
+        StartCycle();
+        yield return WaitForGameSeconds(0.5f);
+        var mutant = System.Array.Find(Object.FindObjectsByType<CustomerBlood>(FindObjectsSortMode.None), c => c.IsMutant);
+        mutant.StopAllCoroutines();
+        var visual = Hitbox(mutant).GetComponent<SpriteRenderer>();
+        Sprite original = visual.sprite;
+        var settings = new SerializedObject(mutant);
+        settings.FindProperty("jumpIntervalMin").floatValue = 2.1f * Time.fixedDeltaTime;
+        settings.FindProperty("jumpIntervalMax").floatValue = 2.9f * Time.fixedDeltaTime;
+        settings.ApplyModifiedPropertiesWithoutUndo();
+        icon.onClick.Invoke();
+        var handle = (GameObject)typeof(Sniper).GetField("handle", Private).GetValue(sniper);
+        var aim = handle.transform.Find("Sniper aim").GetComponent<Collider2D>();
+        for (int i = 0; i < 2; i++)
+        {
+            Physics2D.SyncTransforms();
+            handle.transform.position += mutant.GetComponent<Collider2D>().bounds.center - aim.bounds.center;
+            WalkOneStep(mutant);
+            WalkOneStep(mutant);
+            yield return WaitForGameSeconds(0.06f);
+            Assert.AreEqual(Vector3.zero, visual.transform.localPosition);
+            WalkOneStep(mutant);
+            yield return WaitForGameSeconds(0.08f);
+            Assert.Greater(visual.transform.localPosition.y, 0f);
+            Assert.AreSame(original, visual.sprite);
+            if (i == 0)
+            {
+                handle.transform.position += Vector3.up * 10f;
+                WalkOneStep(mutant);
+                Assert.Greater(visual.transform.localPosition.y, 0f);
+                yield return WaitForGameSeconds(0.3f);
+                Assert.AreEqual(Vector3.zero, visual.transform.localPosition);
+            }
+        }
+
+        var carrier = new GameObject("Test platform").transform;
+        carrier.position = mutant.transform.position;
+        mutant.AttachToCarrier(carrier, Vector3.zero);
+        Assert.AreEqual(Vector3.zero, visual.transform.localPosition);
+        Assert.IsTrue(Hitbox(mutant).enabled);
+        yield return WaitForGameSeconds(0.1f);
+        Assert.AreEqual(Vector3.zero, visual.transform.localPosition);
+        mutant.DetachFromCarrier(carrier.position);
+        Object.Destroy(carrier.gameObject);
+    }
+
     [UnityTest]
     public IEnumerator AimBoxBoostsOnlyRevealedMutantsAndRestoresSpeedOnExitOrClose()
     {
@@ -157,17 +268,6 @@ public sealed class SniperSpawnPlayTests
         mutant.StopAllCoroutines();
         var body = mutant.GetComponent<Collider2D>();
         var normal = new GameObject("Normal customer", typeof(BoxCollider2D)).AddComponent<CustomerBlood>();
-
-        // Advance one walking step at a time so render frame timing cannot affect the ratio.
-        float WalkOneStep(CustomerBlood customer)
-        {
-            Physics2D.SyncTransforms();
-            Vector3 start = customer.transform.position;
-            IEnumerator route = customer.MoveDirectToPointRoutine(start + Vector3.right * 5f);
-            Assert.IsTrue(route.MoveNext());
-            Assert.IsTrue(((IEnumerator)route.Current).MoveNext());
-            return customer.transform.position.x - start.x;
-        }
 
         handle.transform.position = mutant.transform.position + Vector3.up * 10f;
         float baseline = WalkOneStep(mutant);
@@ -310,7 +410,7 @@ public sealed class SniperSpawnPlayTests
         var customers = Object.FindObjectsByType<CustomerBlood>(FindObjectsSortMode.None);
         var mutant = System.Array.Find(customers, c => c.IsMutant);
         var fire = typeof(Sniper).GetMethod("TryFire", Private);
-        fire.Invoke(sniper, new object[] { new[] { mutant.GetComponent<Collider2D>() } });
+        fire.Invoke(sniper, new object[] { new[] { Hitbox(mutant) } });
         Check(11, 65);
         foreach (var customer in customers)
             if (customer.IsMutant && customer != mutant) entrance.RecycleCustomer(customer);
@@ -340,7 +440,7 @@ public sealed class SniperSpawnPlayTests
         icon.onClick.Invoke();
         var hits = new List<Collider2D>();
         foreach (var customer in Object.FindObjectsByType<CustomerBlood>(FindObjectsSortMode.None))
-            if (customer.IsMutant) hits.Add(customer.GetComponent<Collider2D>());
+            if (customer.IsMutant) hits.Add(Hitbox(customer));
         typeof(Sniper).GetMethod("TryFire", Private).Invoke(sniper, new object[] { hits });
         Assert.AreEqual(0, trigger.MutantsRemaining);
         icon.onClick.Invoke();
@@ -372,7 +472,7 @@ public sealed class SniperSpawnPlayTests
         Assert.AreEqual(12, entrance.ActiveMutantCount);
         Assert.AreEqual(capacity - 12, entrance.NormalCustomerCount);
         typeof(Sniper).GetMethod("TryFire", Private).Invoke(sniper,
-            new object[] { new[] { mutant.GetComponent<Collider2D>() } });
+            new object[] { new[] { Hitbox(mutant) } });
         yield return WaitForGameSeconds(0.4f);
         Assert.AreEqual(11, entrance.ActiveMutantCount);
         Assert.AreEqual(capacity - 11, entrance.NormalCustomerCount);
@@ -391,7 +491,7 @@ public sealed class SniperSpawnPlayTests
         yield return WaitForGameSeconds(0.2f);
         var first = new List<Collider2D>();
         foreach (var customer in Object.FindObjectsByType<CustomerBlood>(FindObjectsSortMode.None))
-            if (customer.IsMutant) first.Add(customer.GetComponent<Collider2D>());
+            if (customer.IsMutant) first.Add(Hitbox(customer));
         Assert.AreEqual(3, first.Count);
         StartCycle(0.3f, 30);
         yield return WaitForGameSeconds(0.4f);
@@ -558,7 +658,7 @@ public sealed class SniperSpawnPlayTests
         var handle = (GameObject)typeof(Sniper).GetField("handle", Private).GetValue(sniper);
         var shot = handle.transform.Find("Sniper aim/Sniper").GetComponent<Collider2D>();
         var offset = shot.bounds.center - handle.GetComponent<Collider2D>().bounds.center;
-        pointer.position = Camera.main.WorldToScreenPoint(mutant.GetComponent<Collider2D>().bounds.center - offset);
+        pointer.position = Camera.main.WorldToScreenPoint(Hitbox(mutant).bounds.center - offset);
         sniper.OnPointerUp(pointer);
         Assert.IsFalse(sniper.CanSnipe);
         Assert.AreEqual(4, Remaining());
@@ -738,7 +838,7 @@ public sealed class SniperSpawnPlayTests
         var mutant = System.Array.Find(Object.FindObjectsByType<CustomerBlood>(FindObjectsSortMode.None),
             customer => customer.IsMutant);
         var fire = typeof(Sniper).GetMethod("TryFire", Private);
-        fire.Invoke(sniper, new object[] { new[] { mutant.GetComponent<Collider2D>() } });
+        fire.Invoke(sniper, new object[] { new[] { Hitbox(mutant) } });
         Assert.AreEqual(0, trigger.MutantsRemaining);
         icon.onClick.Invoke();
     }
@@ -763,7 +863,7 @@ public sealed class SniperSpawnPlayTests
         var fire = typeof(Sniper).GetMethod("TryFire", Private);
         long before = VillageManagement.Instance.VillageScore;
         icon.onClick.Invoke();
-        fire.Invoke(sniper, new object[] { new[] { pair[0].GetComponent<Collider2D>() } });
+        fire.Invoke(sniper, new object[] { new[] { Hitbox(pair[0]) } });
         icon.onClick.Invoke();
         Assert.AreEqual(before + 5, VillageManagement.Instance.VillageScore);
 
@@ -774,7 +874,7 @@ public sealed class SniperSpawnPlayTests
         Assert.AreEqual(1, entrance.ActiveMutantCount);
         Assert.AreEqual(1, trigger.MutantsRemaining);
         var returned = System.Array.Find(Object.FindObjectsByType<CustomerBlood>(FindObjectsSortMode.None),
-            customer => customer.IsMutant && customer.GetComponent<Collider2D>().enabled);
+            customer => customer.IsMutant && Hitbox(customer).enabled);
         Assert.IsNotNull(returned);
         Assert.Greater(Vector2.Distance(returned.transform.position, exit), 0.5f);
         Assert.IsTrue(sniper.CanSnipe);
@@ -783,7 +883,7 @@ public sealed class SniperSpawnPlayTests
         Assert.AreEqual(before + 5, VillageManagement.Instance.VillageScore);
 
         icon.onClick.Invoke();
-        fire.Invoke(sniper, new object[] { new[] { returned.GetComponent<Collider2D>() } });
+        fire.Invoke(sniper, new object[] { new[] { Hitbox(returned) } });
         Assert.AreEqual(before + 10, VillageManagement.Instance.VillageScore);
         Assert.AreEqual(0, trigger.MutantsRemaining);
         yield return WaitForGameSeconds(0.45f);

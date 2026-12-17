@@ -219,8 +219,9 @@ public sealed class MutantTrigger : MonoBehaviour
             if (!target.revealed || target.customer == null) continue;
             foreach (Collider2D hit in overlaps)
             {
-                if (hit == null || hit.GetComponentInParent<CustomerBlood>() != target.customer) continue;
-                Vector3 position = target.customer.transform.position;
+                // The grounded capsule senses the aim even when the shot can pass below the mutant.
+                if (hit == null || hit != target.customer.ShotCollider) continue;
+                Vector3 position = hit.transform.position;
                 if (target.customer.TryDestroyMutant())
                 {
                     targets.RemoveAt(i);

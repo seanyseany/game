@@ -17,9 +17,9 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
     [SerializeField] private GameObject sniperHandlePrefab;
 
     [Header("Screen Shake")]
-    [SerializeField, Min(0f), Tooltip("좌우 최대 이동 거리")] private float shakeRange = 0.065f;
+    [SerializeField, Min(0f), Tooltip("좌우 최대 이동 거리")] private float shakeRange = 0.05f;
     [SerializeField, Min(0f), Tooltip("초당 좌우 진동 횟수")] private float shakeSpeed = 12f;
-    [SerializeField, Min(0f)] private float shakeDuration = 0.16f;
+    [SerializeField, Min(0f)] private float shakeDuration = 0.12f;
 
     private readonly List<Collider2D> overlaps = new List<Collider2D>(16);
     private readonly ContactFilter2D shotFilter = new ContactFilter2D { useTriggers = true };

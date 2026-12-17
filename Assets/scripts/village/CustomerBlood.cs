@@ -64,6 +64,14 @@ public class CustomerBlood : MonoBehaviour
     [SerializeField] private Sprite[] mutantDestroySprites;
     [SerializeField, Min(0.01f)] private float mutantDestroyFrameSeconds = 0.08f;
 
+    [Header("Mutant Jump")]
+    [SerializeField, Tooltip("Visual에 있는 스나이퍼 피격 전용 콜라이더")] private Collider2D mutantHitbox;
+    [SerializeField, Tooltip("점프 중 사용할 이미지 한 장. 비워 두면 기본 뮤턴트 이미지를 사용합니다.")] private Sprite jumpSprite;
+    [SerializeField, Min(0f), Tooltip("Visual의 로컬 좌표 기준 최고 높이")] private float jumpHeight = 1.2f;
+    [SerializeField, Min(0.01f), Tooltip("이륙부터 착지까지 걸리는 시간(초)")] private float jumpDuration = 0.3f;
+    [SerializeField, Min(0f), Tooltip("가속 시작 또는 착지 후 다음 점프까지 최소 대기 시간(초)")] private float jumpIntervalMin = 0.15f;
+    [SerializeField, Min(0f), Tooltip("가속 시작 또는 착지 후 다음 점프까지 최대 대기 시간(초)")] private float jumpIntervalMax = 0.45f;
+
     private Rigidbody2D body;
     private SortingGroup sortingGroup;
     private bool defaultSortAtRoot;
@@ -127,6 +135,11 @@ public class CustomerBlood : MonoBehaviour
     private bool mutantRevealed;
     private bool mutantBeingDestroyed;
     private float? aimSpeedMultiplier;
+    private Vector3 visualBasePosition;
+    private float? jumpWaitRemaining;
+    private float? jumpStartedAt;
+    internal Collider2D ShotCollider => mutantHitbox != null ? mutantHitbox : bodyCollider;
+    private Sprite CurrentMutantSprite => jumpStartedAt.HasValue && jumpSprite != null ? jumpSprite : mutantSprite;
     public string SpawnEntryId => spawnEntryId;
     public CustomerBlood SourcePrefab => sourcePrefab;
     public float ReceiveItemSpawnDelay => receiveItemSpawnDelay;
@@ -138,15 +151,53 @@ public class CustomerBlood : MonoBehaviour
     private float GetWalkStep()
     {
         float step = moveSpeed * Time.fixedDeltaTime;
-        if (!mutantRevealed || mutantSprite == null || spriteRenderer == null ||
-            spriteRenderer.sprite != mutantSprite || !Sniper.TouchesAim(bodyCollider))
+        if (!mutantRevealed || mutantSprite == null || spriteRenderer == null || !Sniper.TouchesAim(bodyCollider))
         {
             aimSpeedMultiplier = null;
+            jumpWaitRemaining = null;
             return step;
         }
 
         aimSpeedMultiplier ??= Random.Range(0, 2) == 0 ? MutantAimSpeedMultiplier1 : MutantAimSpeedMultiplier2;
+        if (step > 0f) AdvanceJumpWait();
         return step * aimSpeedMultiplier.Value;
+    }
+
+    // Count only boosted walking steps. Lift boarding also uses the walking routine.
+    private void AdvanceJumpWait()
+    {
+        if (jumpStartedAt.HasValue || isCarried || transportLift != null || jumpHeight <= 0f ||
+            mutantHitbox == null || spriteRenderer.transform == transform)
+            return;
+
+        jumpWaitRemaining ??= Random.Range(Mathf.Min(jumpIntervalMin, jumpIntervalMax),
+                                          Mathf.Max(jumpIntervalMin, jumpIntervalMax));
+        jumpWaitRemaining -= Time.fixedDeltaTime;
+        if (jumpWaitRemaining > 0f) return;
+
+        jumpStartedAt = Time.time;
+        ResetWalkStretch();
+    }
+
+    private void UpdateMutantJump()
+    {
+        float t = (Time.time - jumpStartedAt.Value) / Mathf.Max(0.01f, jumpDuration);
+        if (t >= 1f)
+        {
+            ResetMutantJump();
+            return;
+        }
+
+        spriteRenderer.transform.localPosition = visualBasePosition + Vector3.up * (4f * jumpHeight * t * (1f - t));
+    }
+
+    private void ResetMutantJump()
+    {
+        jumpWaitRemaining = null;
+        if (!jumpStartedAt.HasValue) return;
+        jumpStartedAt = null;
+        spriteRenderer.transform.localPosition = visualBasePosition;
+        spriteRenderer.sprite = mutantSprite;
     }
 
     private void Awake()
@@ -164,7 +215,10 @@ public class CustomerBlood : MonoBehaviour
         fixedZ = transform.position.z;
 
         if (spriteRenderer != null)
+        {
+            visualBasePosition = spriteRenderer.transform.localPosition;
             visualBaseScale = spriteRenderer.transform.localScale;
+        }
 
         RefreshSpriteRendererCache();
 
@@ -178,6 +232,7 @@ public class CustomerBlood : MonoBehaviour
 
     private void OnDisable()
     {
+        ResetMutantJump();
         aimSpeedMultiplier = null;
         ActiveCustomers.Remove(this);
         CancelLiftTransport();
@@ -188,6 +243,8 @@ public class CustomerBlood : MonoBehaviour
 
     private void Update()
     {
+        // Finish an airborne jump even after the aim moves away or walking stops.
+        if (jumpStartedAt.HasValue) UpdateMutantJump();
         if (mutantBeingDestroyed || !HasSurpriseFeedback || Input.touchCount >= 2 || Tycoon.DeliveryRuntime.BlocksWorldInput) return;
 
         int touchCount = Input.touchCount;
@@ -254,7 +311,7 @@ public class CustomerBlood : MonoBehaviour
 
         Vector3 worldPoint = cameraRef.ScreenToWorldPoint(new Vector3(screenPoint.x, screenPoint.y,
             Mathf.Abs(cameraRef.transform.position.z - transform.position.z)));
-        return bodyCollider.OverlapPoint(worldPoint);
+        return ShotCollider.OverlapPoint(worldPoint);
     }
 
     private IEnumerator SurpriseRoutine()
@@ -293,7 +350,7 @@ public class CustomerBlood : MonoBehaviour
     private void RestoreSurpriseSprite()
     {
         if (spriteRenderer != null)
-            spriteRenderer.sprite = mutantRevealed && mutantSprite != null ? mutantSprite : normalSprite;
+            spriteRenderer.sprite = mutantRevealed && mutantSprite != null ? CurrentMutantSprite : normalSprite;
     }
 
     private void ShowClickEmoji()
@@ -472,6 +529,7 @@ public class CustomerBlood : MonoBehaviour
             return false;
 
         mutantBeingDestroyed = true;
+        ResetMutantJump();
         // Release the village slot immediately, before the destruction animation finishes.
         ownerEntranceManagement?.NotifyCustomerDespawned(this);
         ClearSurprise();
@@ -479,6 +537,7 @@ public class CustomerBlood : MonoBehaviour
         lifeRoutine = null;
         moveRoutine = null;
         bodyCollider.enabled = false;
+        if (mutantHitbox != null) mutantHitbox.enabled = false;
         body.linearVelocity = Vector2.zero;
         body.simulated = false;
         if (isCarried) transform.SetParent(null, true);
@@ -920,6 +979,7 @@ public class CustomerBlood : MonoBehaviour
 
     private void ResetState()
     {
+        ResetMutantJump();
         CancelLiftTransport();
         RestoreCarriedPhysics();
         spawnedAsMutant = false;
@@ -1124,7 +1184,7 @@ public class CustomerBlood : MonoBehaviour
 
         if (mutantRevealed && mutantSprite != null)
         {
-            spriteRenderer.sprite = mutantSprite;
+            spriteRenderer.sprite = CurrentMutantSprite;
             return;
         }
 
@@ -1149,7 +1209,7 @@ public class CustomerBlood : MonoBehaviour
 
     private void ApplyWalkStretch()
     {
-        if (spriteRenderer == null)
+        if (spriteRenderer == null || jumpStartedAt.HasValue)
             return;
 
         float stretch = Mathf.Sin(Time.time * walkStretchFrequency) * walkStretchAmount;
@@ -1367,6 +1427,8 @@ public class CustomerBlood : MonoBehaviour
         {
             yield return MoveToRoutine(liftBranchPoint, false, null);
 
+            // TransportCustomer can wait for a platform before setting transportLift.
+            ResetMutantJump();
             bool liftSucceeded = false;
             int destinationSide = liftSide;
             yield return lift.TransportCustomer(this, liftSide, transform.position, (success, arrivedSide) =>
@@ -1632,6 +1694,7 @@ public class CustomerBlood : MonoBehaviour
 
     public void AttachToCarrier(Transform carrier, Vector3 localPosition)
     {
+        ResetMutantJump();
         ClearSurprise();
         ClearActiveMoveTarget();
         waitingAtCounter = false;
@@ -1884,6 +1947,8 @@ public class CustomerBlood : MonoBehaviour
 
         if (bodyCollider != null)
             bodyCollider.enabled = visible;
+        if (mutantHitbox != null)
+            mutantHitbox.enabled = visible;
 
         if (body != null)
             body.simulated = visible;
