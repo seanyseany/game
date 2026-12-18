@@ -147,6 +147,15 @@ public sealed class ArcadePerformanceTests
 
     [UnityTest] public IEnumerator VillageArcadeRoundTripsReleaseSceneWorkAndUiSubscribers()
     {
+        void CheckRenderingDebuggerDisabled()
+        {
+            var debugger = UnityEngine.Rendering.DebugManager.instance;
+            Assert.IsFalse(debugger.enableRuntimeUI);
+            Assert.IsFalse(debugger.displayRuntimeUI);
+            Assert.IsFalse(debugger.displayPersistentRuntimeUI);
+            Assert.IsNull(GameObject.Find("[Debug Updater]"));
+        }
+
         yield return new EnterPlayMode();
         GameObject root = new GameObject("PersistentVillageSave");
         root.SetActive(false);
@@ -161,15 +170,18 @@ public sealed class ArcadePerformanceTests
             yield return EditorSceneManager.LoadSceneInPlayMode("Assets/Scenes/Village.unity", new LoadSceneParameters(LoadSceneMode.Single));
             yield return WaitForSceneFrames("Village", 2);
             Assert.AreSame(village, VillageManagement.Instance);
-            yield return EditorSceneManager.LoadSceneInPlayMode("Assets/Scenes/arcade 1.unity", new LoadSceneParameters(LoadSceneMode.Single));
-            yield return WaitForSceneFrames("arcade 1", 3);
+            CheckRenderingDebuggerDisabled();
+            Assert.AreSame(village, Object.FindFirstObjectByType<VillageManagementDebugProxy>().Target);
+            yield return EditorSceneManager.LoadSceneInPlayMode("Assets/Scenes/arcade.unity", new LoadSceneParameters(LoadSceneMode.Single));
+            yield return WaitForSceneFrames("arcade", 3);
+            CheckRenderingDebuggerDisabled();
             Assert.AreEqual(1, Object.FindObjectsByType<VillageManagement>(FindObjectsSortMode.None).Length);
             Assert.AreEqual(73, village.CurrentEnergy);
             Assert.AreEqual("round-trip-check", village.SaveData.boxInventories[0].inventoryId);
             Assert.IsNull(Get(village, "restoreSceneRoutine"), "Arcade must not schedule village restoration. active=" +
                 SceneManager.GetActiveScene().name + ", handle=" + SceneManager.GetActiveScene().handle + ", prepared=" + Get(village, "preparedSceneHandle") +
                 ", paths=" + Object.FindObjectsByType<global::Path>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length);
-            Assert.IsNull(Get(village, "debugProxyAttachRoutine"), "Arcade must not keep searching for village debug hosts");
+            Assert.IsNull(Object.FindFirstObjectByType<VillageManagementDebugProxy>());
             Assert.AreEqual(0, Object.FindObjectsByType<Building>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length);
             Assert.AreEqual(0, Object.FindObjectsByType<CustomerBlood>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length);
             Assert.AreEqual(0, Object.FindObjectsByType<Tycoon.DeliveryRuntime>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length);

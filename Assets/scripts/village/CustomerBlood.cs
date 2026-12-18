@@ -51,15 +51,19 @@ public class CustomerBlood : MonoBehaviour
     [SerializeField] private int maximumBodySortingOrder = 190;
 
     [Header("Surprise Sprite")]
-    [SerializeField, Tooltip("손님 클릭/터치 시 표시할 놀람 스프라이트입니다. 이동 중에는 잠시 멈춥니다.")]
+    [SerializeField, Tooltip("스나이퍼 명중 시 표시할 놀람 스프라이트입니다. 이동 중에는 잠시 멈춥니다.")]
     private Sprite surpriseSprite;
-    [Header("Click Emoji")]
-    [SerializeField, Tooltip("손님 클릭/터치 시 생성할 BloodCustomer 이모지입니다. 표시 시간은 프리팹의 Arcade Popup 설정을 따릅니다.")]
+    [Header("Sniper Hit Emoji")]
+    [SerializeField, InspectorName("Hit Emoji Prefab"), Tooltip("스나이퍼 명중 시 생성할 이모지입니다. 표시 시간은 프리팹의 Arcade Popup 설정을 따릅니다.")]
     private GameObject clickEmojiPrefab;
 
     [Header("Mutant")]
     [SerializeField] private bool mutant;
     [SerializeField] private Sprite mutantSprite;
+    [SerializeField, Min(1)] private int mutantHitsToKill = 1;
+    [SerializeField] private Animator mutantHitEffect;
+    [SerializeField] private Sprite mutantHitSprite;
+    [SerializeField, Min(0.01f)] private float mutantHitSpriteSeconds = 0.08f;
     [SerializeField] private bool mutantDestroy = true;
     [SerializeField] private Sprite[] mutantDestroySprites;
     [SerializeField, Min(0.01f)] private float mutantDestroyFrameSeconds = 0.08f;
@@ -134,12 +138,14 @@ public class CustomerBlood : MonoBehaviour
     private bool spawnedAsMutant;
     private bool mutantRevealed;
     private bool mutantBeingDestroyed;
+    private float? mutantHitSpriteUntil;
     private float? aimSpeedMultiplier;
     private Vector3 visualBasePosition;
     private float? jumpWaitRemaining;
     private float? jumpStartedAt;
     internal Collider2D ShotCollider => mutantHitbox != null ? mutantHitbox : bodyCollider;
-    private Sprite CurrentMutantSprite => jumpStartedAt.HasValue && jumpSprite != null ? jumpSprite : mutantSprite;
+    private Sprite CurrentMutantSprite => mutantHitSpriteUntil.HasValue ? mutantHitSprite :
+        jumpStartedAt.HasValue && jumpSprite != null ? jumpSprite : mutantSprite;
     public string SpawnEntryId => spawnEntryId;
     public CustomerBlood SourcePrefab => sourcePrefab;
     public float ReceiveItemSpawnDelay => receiveItemSpawnDelay;
@@ -197,7 +203,7 @@ public class CustomerBlood : MonoBehaviour
         if (!jumpStartedAt.HasValue) return;
         jumpStartedAt = null;
         spriteRenderer.transform.localPosition = visualBasePosition;
-        spriteRenderer.sprite = mutantSprite;
+        spriteRenderer.sprite = CurrentMutantSprite;
     }
 
     private void Awake()
@@ -235,6 +241,7 @@ public class CustomerBlood : MonoBehaviour
         ResetMutantJump();
         aimSpeedMultiplier = null;
         ActiveCustomers.Remove(this);
+        Sniper.Active?.ForgetCustomer(this);
         CancelLiftTransport();
         if (ownerEntranceManagement != null) ownerEntranceManagement.NotifyCustomerDespawned(this);
         ClearSatisfactionEmoji();
@@ -245,27 +252,16 @@ public class CustomerBlood : MonoBehaviour
     {
         // Finish an airborne jump even after the aim moves away or walking stops.
         if (jumpStartedAt.HasValue) UpdateMutantJump();
-        if (mutantBeingDestroyed || !HasSurpriseFeedback || Input.touchCount >= 2 || Tycoon.DeliveryRuntime.BlocksWorldInput) return;
-
-        int touchCount = Input.touchCount;
-        for (int i = 0; i < touchCount; i++)
+        if (mutantHitSpriteUntil.HasValue && Time.time >= mutantHitSpriteUntil.Value)
         {
-            Touch touch = Input.GetTouch(i);
-            if (touch.phase == TouchPhase.Began) TryShowSurpriseAtScreenPoint(touch.position);
+            mutantHitSpriteUntil = null;
+            spriteRenderer.sprite = CurrentMutantSprite;
         }
-        if (touchCount == 0 && Input.GetMouseButtonDown(0))
-            TryShowSurpriseAtScreenPoint(Input.mousePosition);
     }
 
-    private void TryShowSurpriseAtScreenPoint(Vector2 screenPoint)
+    internal void TryShowSurprise()
     {
-        if (!isActiveAndEnabled || mutantBeingDestroyed || !HasSurpriseFeedback ||
-            Tycoon.DeliveryRuntime.BlocksWorldInput || Tycoon.DeliveryPointer.FindUiTarget(screenPoint) != null)
-            return;
-
-        Camera cameraRef = Camera.main;
-        if (cameraRef == null || !OverlapsScreenPoint(screenPoint, cameraRef)) return;
-
+        if (!isActiveAndEnabled || isCarried || mutantBeingDestroyed || !HasSurpriseFeedback) return;
         if (IsShowingTradeSprite)
         {
             surprisePendingAfterTrade = true;
@@ -298,7 +294,7 @@ public class CustomerBlood : MonoBehaviour
 
         foreach (CustomerBlood customer in ActiveCustomers)
         {
-            if (customer.HasSurpriseFeedback && customer.OverlapsScreenPoint(screenPoint, cameraRef))
+            if (customer.OverlapsScreenPoint(screenPoint, cameraRef))
                 return true;
         }
 
@@ -394,7 +390,7 @@ public class CustomerBlood : MonoBehaviour
         if (!isActiveAndEnabled || prefab == null) return;
         ClearSatisfactionEmoji();
         satisfactionEmojiInstance = Instantiate(prefab, transform.position, Quaternion.identity);
-        // Transaction feedback has its own hold and fade, independent of the click popup animation.
+        // Transaction feedback has its own hold and fade, independent of the sniper hit popup.
         foreach (ArcadePopup popup in satisfactionEmojiInstance.GetComponentsInChildren<ArcadePopup>(true))
             popup.enabled = false;
         satisfactionEmojiRoutine = StartCoroutine(SatisfactionEmojiRoutine());
@@ -522,12 +518,29 @@ public class CustomerBlood : MonoBehaviour
         return true;
     }
 
-    internal bool TryDestroyMutant()
+    internal bool TryDestroyMutant(ref int hitCount)
     {
         if (!IsMutant || !mutantRevealed || mutantBeingDestroyed || !isActiveAndEnabled ||
             bodyCollider == null || !bodyCollider.enabled)
             return false;
 
+        if (mutantHitEffect != null)
+        {
+            Animator effect = Instantiate(mutantHitEffect, ShotCollider.transform.position, Quaternion.identity);
+            var clips = effect.runtimeAnimatorController?.animationClips;
+            Destroy(effect.gameObject, clips != null && clips.Length > 0 ? clips[0].length : 0.25f);
+        }
+        if (++hitCount < mutantHitsToKill)
+        {
+            if (mutantHitSprite != null && spriteRenderer != null)
+            {
+                mutantHitSpriteUntil = Time.time + mutantHitSpriteSeconds;
+                spriteRenderer.sprite = mutantHitSprite;
+            }
+            return false;
+        }
+
+        mutantHitSpriteUntil = null;
         mutantBeingDestroyed = true;
         ResetMutantJump();
         // Release the village slot immediately, before the destruction animation finishes.
@@ -979,6 +992,7 @@ public class CustomerBlood : MonoBehaviour
 
     private void ResetState()
     {
+        mutantHitSpriteUntil = null;
         ResetMutantJump();
         CancelLiftTransport();
         RestoreCarriedPhysics();

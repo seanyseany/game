@@ -22,6 +22,8 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
     [SerializeField, Min(0f)] private float shakeDuration = 0.12f;
 
     private readonly List<Collider2D> overlaps = new List<Collider2D>(16);
+    private readonly HashSet<CustomerBlood> surprisedAtAim = new HashSet<CustomerBlood>();
+    private Vector2 lastShotPosition;
     private readonly ContactFilter2D shotFilter = new ContactFilter2D { useTriggers = true };
     private MutantTrigger mutantTrigger;
     private Image inputSurface;
@@ -154,9 +156,19 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
         MoveHandle(eventData.position);
         if (SelectedLevel == 0) return;
 
+        // Compare the fixed handle at release, independent of the reticle's idle sway.
+        Vector2 position = handle.transform.position;
+        if (position != lastShotPosition)
+        {
+            surprisedAtAim.Clear();
+            lastShotPosition = position;
+        }
+
         remainingShots = SelectedLevel == 1 ? 1 : SelectedLevel == 2 ? Random.Range(2, 4) : 5;
         FireNext();
     }
+
+    internal void ForgetCustomer(CustomerBlood customer) => surprisedAtAim.Remove(customer);
 
     private void FireNext()
     {
@@ -170,6 +182,15 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
 
     private void TryFire(IReadOnlyList<Collider2D> hits)
     {
+        // Customers can be hit even between mutant waves.
+        for (int i = 0; i < hits.Count; i++)
+        {
+            Collider2D hit = hits[i];
+            if (hit == null || hit.attachedRigidbody == null ||
+                !hit.attachedRigidbody.TryGetComponent(out CustomerBlood customer)) continue;
+            if (!customer.IsMutant && hit == customer.ShotCollider && surprisedAtAim.Add(customer))
+                customer.TryShowSurprise();
+        }
         mutantTrigger.TryResolveShot(hits);
         aimEffects?.PlayShot();
         shakeStartedAt = Time.timeAsDouble;
@@ -208,6 +229,7 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
     private void EndSniper()
     {
         remainingShots = 0;
+        surprisedAtAim.Clear();
         shakeStartedAt = double.NegativeInfinity;
         RestoreCamera();
         HideSelector();

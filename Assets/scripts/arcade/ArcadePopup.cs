@@ -21,6 +21,8 @@ public class ArcadePopup : MonoBehaviour
     private Transform followTarget;
     private float elapsed;
     private float scaleMultiplier = 1f;
+    private Camera bannerCamera;
+    private float bannerWidth;
 
     public bool IsEmoji => animationType == AnimationType.Emoji;
 
@@ -37,6 +39,7 @@ public class ArcadePopup : MonoBehaviour
 
     public void Play(Vector3 position, Transform target = null, float sizeMultiplier = 1f)
     {
+        bannerCamera = null;
         origin = position;
         followTarget = target;
         elapsed = 0f;
@@ -46,6 +49,14 @@ public class ArcadePopup : MonoBehaviour
             ? fullScale * scaleMultiplier
             : Vector3.zero;
         SetAlpha(1f);
+    }
+
+    internal void PlayScreenBanner(Camera camera)
+    {
+        Play(Vector3.zero);
+        bannerCamera = camera;
+        bannerWidth = sprites.Length > 0 ? sprites[0].bounds.size.x : 0f;
+        UpdateRageMode();
     }
 
     private void LateUpdate()
@@ -88,8 +99,19 @@ public class ArcadePopup : MonoBehaviour
         float enterDuration = Mathf.Max(0.01f, growDuration);
         float exitDuration = Mathf.Max(0.01f, disappearDuration);
         float exitStart = enterDuration + holdDuration;
-        Vector3 middle = origin + Vector3.right * 2f;
-        Vector3 end = origin + Vector3.right * 4f;
+        float travel = 2f;
+        if (bannerCamera != null)
+        {
+            // Fit the village banner inside the current view, including during camera zoom.
+            float width = 2f * bannerCamera.orthographicSize * bannerCamera.aspect;
+            scaleMultiplier = bannerWidth > 0f ? Mathf.Min(1f, 0.9f * width / bannerWidth) : 1f;
+            travel = (width + bannerWidth * scaleMultiplier) * 0.5f;
+            Vector3 center = bannerCamera.ViewportToWorldPoint(
+                new Vector3(0.5f, 0.5f, bannerCamera.nearClipPlane + 1f));
+            origin = center - Vector3.right * travel;
+        }
+        Vector3 middle = origin + Vector3.right * travel;
+        Vector3 end = middle + Vector3.right * travel;
 
         if (elapsed < enterDuration)
         {

@@ -206,7 +206,6 @@ public partial class VillageManagement : MonoBehaviour
     private float nextDelayedSaveAt;
     private bool restoreInProgress;
     private Coroutine restoreSceneRoutine;
-    private Coroutine debugProxyAttachRoutine;
     private VillageManagementDebugProxy debugProxy;
     private bool ownsDebugProxyObject;
     private int preparedSceneHandle = int.MinValue;
@@ -294,8 +293,6 @@ public partial class VillageManagement : MonoBehaviour
             Instance = null;
         }
 
-        if (debugProxyAttachRoutine != null)
-            StopCoroutine(debugProxyAttachRoutine);
         DisposeDebugProxy();
     }
 
@@ -990,18 +987,14 @@ public partial class VillageManagement : MonoBehaviour
         if (hasPendingDelayedSave) FlushPendingSave();
         if (restoreSceneRoutine != null) StopCoroutine(restoreSceneRoutine);
         restoreSceneRoutine = null;
-        if (debugProxyAttachRoutine != null) StopCoroutine(debugProxyAttachRoutine);
-        debugProxyAttachRoutine = null;
 
-        // Keep the save data across scenes, but do not run village restoration
-        // or debug-host searches in arcade/race scenes.
+        // Keep the save data across scenes, but only restore village systems in the village.
         if (!ContainsVillageSystems(scene))
         {
             DisposeDebugProxy();
             return;
         }
         EnsureDebugProxy();
-        StartDebugProxyAttachRoutine();
         ScheduleRestoreSceneState(scene);
         StartCoroutine(StartVillageTrainDeferred(scene, returnedFromArcade));
     }
@@ -1078,86 +1071,11 @@ public partial class VillageManagement : MonoBehaviour
 
         if (debugProxy == null)
         {
-            GameObject proxyObject = FindRuntimeDebugUpdaterHost();
-            if (proxyObject == null)
-            {
-                proxyObject = new GameObject("VillageManagement Debug");
-                ownsDebugProxyObject = true;
-            }
-
-            debugProxy = proxyObject.AddComponent<VillageManagementDebugProxy>();
-        }
-        else
-        {
-            TryMoveDebugProxyToRuntimeHost();
+            debugProxy = new GameObject("VillageManagement Debug").AddComponent<VillageManagementDebugProxy>();
+            ownsDebugProxyObject = true;
         }
 
         debugProxy.Bind(this);
-    }
-
-    private void StartDebugProxyAttachRoutine()
-    {
-        if (!Application.isPlaying || !Application.isEditor)
-            return;
-
-        if (debugProxyAttachRoutine != null)
-            StopCoroutine(debugProxyAttachRoutine);
-
-        debugProxyAttachRoutine = StartCoroutine(AttachDebugProxyWhenRuntimeHostAppears());
-    }
-
-    private System.Collections.IEnumerator AttachDebugProxyWhenRuntimeHostAppears()
-    {
-        const float timeoutSeconds = 5f;
-        float elapsed = 0f;
-
-        while (elapsed < timeoutSeconds)
-        {
-            EnsureDebugProxy();
-
-            if (IsDebugProxyAttachedToRuntimeHost())
-            {
-                debugProxyAttachRoutine = null;
-                yield break;
-            }
-
-            yield return new WaitForSecondsRealtime(0.25f);
-            elapsed += 0.25f;
-        }
-
-        debugProxyAttachRoutine = null;
-    }
-
-    private bool IsDebugProxyAttachedToRuntimeHost()
-    {
-        GameObject runtimeHost = FindRuntimeDebugUpdaterHost();
-        return runtimeHost != null && debugProxy != null && debugProxy.gameObject == runtimeHost;
-    }
-
-    private void TryMoveDebugProxyToRuntimeHost()
-    {
-        GameObject runtimeHost = FindRuntimeDebugUpdaterHost();
-        if (runtimeHost == null || debugProxy == null || debugProxy.gameObject == runtimeHost)
-            return;
-
-        VillageManagementDebugProxy hostProxy = runtimeHost.GetComponent<VillageManagementDebugProxy>();
-        if (hostProxy == null)
-            hostProxy = runtimeHost.AddComponent<VillageManagementDebugProxy>();
-
-        hostProxy.Bind(this);
-        if (ownsDebugProxyObject) Destroy(debugProxy.gameObject);
-        else Destroy(debugProxy);
-        ownsDebugProxyObject = false;
-        debugProxy = hostProxy;
-    }
-
-    private static GameObject FindRuntimeDebugUpdaterHost()
-    {
-        GameObject runtimeDebugUpdater = GameObject.Find("[Debug Updater]");
-        if (runtimeDebugUpdater != null)
-            return runtimeDebugUpdater;
-
-        return null;
     }
 
     private void RestoreSceneState(Scene scene)
