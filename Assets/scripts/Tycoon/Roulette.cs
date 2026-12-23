@@ -27,7 +27,6 @@ namespace Tycoon
             [NonSerialized] public GameObject packingView;
             [NonSerialized] public Vector3 packingViewScale;
             [NonSerialized] public int pairSpinsUntilMatch;
-            [NonSerialized] public bool storedCardReplacementLocked;
             [NonSerialized] public RouletteBlockGlow glow;
             [NonSerialized] public float glowJoinedAt;
         }
@@ -504,7 +503,6 @@ namespace Tycoon
                     pendingOxygenBonuses[i] = DrawOxygenBonus(pendingItems[i], poolBuildingCount);
                 }
                 SetBlock(blocks[i], pendingItems[i], pendingOxygenBonuses[i]);
-                blocks[i].storedCardReplacementLocked = false;
                 pendingItems[i] = null;
                 pendingOxygenBonuses[i] = 0;
             }
@@ -613,7 +611,6 @@ namespace Tycoon
                 if (target != null)
                 {
                     SetBlock(target, card.item, card.oxygenBonus);
-                    target.storedCardReplacementLocked = true;
                     storedCards.Remove(card);
                     DeliveryView.Remove(card.view);
                 }
@@ -656,25 +653,39 @@ namespace Tycoon
 
         private Block FindDropBlock(Card card, Vector2 screen)
         {
-            int target = -1;
-            float distance = float.PositiveInfinity;
+            Block hit = null;
+            bool onSurface = false;
+            float hitDistance = float.PositiveInfinity;
+            int overlap = -1;
+            float overlapDistance = float.PositiveInfinity;
             for (int i = 0; i < blocks.Length; i++)
             {
                 Block block = blocks[i];
                 if (!Overlaps(card.collider, block.surface)) continue;
+
+                // Adjacent surfaces overlap. Resolve all direct hits before using the card edge.
+                float distance = (card.view.transform.position - block.surface.transform.position).sqrMagnitude;
                 if (Contains(block.surface, screen))
                 {
-                    target = i;
-                    break;
+                    onSurface = true;
+                    if (distance >= hitDistance || !CanDropCard(card, i)) continue;
+                    hit = block;
+                    hitDistance = distance;
                 }
-                float candidate = (card.view.transform.position - block.surface.transform.position).sqrMagnitude;
-                if (candidate >= distance) continue;
-                target = i;
-                distance = candidate;
+                else if (distance < overlapDistance)
+                {
+                    overlap = i;
+                    overlapDistance = distance;
+                }
             }
-            if (target < 0 || pendingItems[target] != null || blocks[target].storedCardReplacementLocked) return null;
-            if (card.item == jokerPrefab && HasTwoOtherJokers(target)) return null;
-            return blocks[target];
+            if (onSurface) return hit;
+            return overlap >= 0 && CanDropCard(card, overlap) ? blocks[overlap] : null;
+        }
+
+        private bool CanDropCard(Card card, int index)
+        {
+            if (pendingItems[index] != null || blocks[index].item == card.item) return false;
+            return card.item != jokerPrefab || !HasTwoOtherJokers(index);
         }
 
         private void CheckMatch()
@@ -822,8 +833,6 @@ namespace Tycoon
         {
             foreach (Block block in blocks)
             {
-                if (block.packingView != null && block.item == null)
-                    block.storedCardReplacementLocked = false;
                 DeliveryView.Remove(block.packingView);
                 block.packingView = null;
             }

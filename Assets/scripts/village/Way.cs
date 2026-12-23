@@ -22,6 +22,24 @@ public class Way : MonoBehaviour
     public IReadOnlyList<RouteSequence> RouteSequences => routeSequences;
     public bool LoopRoute => loopRoute;
 
+    internal static float RandomTripDuration() => Random.Range(15f, 20f);
+
+    internal int GetRoamNodeIndex(int sequenceIndex, int currentIndex, ref int direction)
+    {
+        if (currentIndex < 0) return GetFirstRouteNodeIndex(sequenceIndex);
+
+        int next = direction >= 0
+            ? GetNextRouteNodeIndexNoLoop(sequenceIndex, currentIndex)
+            : GetPreviousRouteNodeIndexNoLoop(sequenceIndex, currentIndex);
+        if (next >= 0) return next;
+
+        direction = direction >= 0 ? -1 : 1;
+        next = direction >= 0
+            ? GetNextRouteNodeIndexNoLoop(sequenceIndex, currentIndex)
+            : GetPreviousRouteNodeIndexNoLoop(sequenceIndex, currentIndex);
+        return next >= 0 ? next : currentIndex;
+    }
+
     public float GetTrafficScore()
     {
         float score = 0f;

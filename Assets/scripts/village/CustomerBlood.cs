@@ -53,9 +53,6 @@ public class CustomerBlood : MonoBehaviour
     [Header("Surprise Sprite")]
     [SerializeField, Tooltip("스나이퍼 명중 시 표시할 놀람 스프라이트입니다. 이동 중에는 잠시 멈춥니다.")]
     private Sprite surpriseSprite;
-    [Header("Sniper Hit Emoji")]
-    [SerializeField, InspectorName("Hit Emoji Prefab"), Tooltip("스나이퍼 명중 시 생성할 이모지입니다. 표시 시간은 프리팹의 Arcade Popup 설정을 따릅니다.")]
-    private GameObject clickEmojiPrefab;
 
     [Header("Mutant")]
     [SerializeField] private bool mutant;
@@ -83,8 +80,6 @@ public class CustomerBlood : MonoBehaviour
     private Coroutine moveRoutine;
     private Coroutine satisfactionEmojiRoutine;
     private GameObject satisfactionEmojiInstance;
-    private Coroutine clickEmojiRoutine;
-    private GameObject clickEmojiInstance;
     private Coroutine surpriseRoutine;
     private bool surprisePendingAfterTrade;
     private Sprite normalSprite;
@@ -151,7 +146,6 @@ public class CustomerBlood : MonoBehaviour
     public float ReceiveItemSpawnDelay => receiveItemSpawnDelay;
     public bool IsMutant => mutant || spawnedAsMutant;
     private bool IsShowingTradeSprite => transitioningToCarry && spriteRenderer != null && receiveItemSprite != null;
-    private bool HasSurpriseFeedback => surpriseSprite != null || clickEmojiPrefab != null;
     private float TripTime => Time.time - surpriseWalkPauseTime;
 
     private float GetWalkStep()
@@ -261,30 +255,23 @@ public class CustomerBlood : MonoBehaviour
 
     internal void TryShowSurprise()
     {
-        if (!isActiveAndEnabled || isCarried || mutantBeingDestroyed || !HasSurpriseFeedback) return;
+        if (!isActiveAndEnabled || isCarried || mutantBeingDestroyed || surpriseSprite == null) return;
         if (IsShowingTradeSprite)
         {
             surprisePendingAfterTrade = true;
             return;
         }
 
-        PlaySurprise();
-    }
-
-    private void PlaySurprise()
-    {
         if (!mutantRevealed && surpriseRoutine == null && spriteRenderer != null) normalSprite = spriteRenderer.sprite;
         if (surpriseRoutine != null) StopCoroutine(surpriseRoutine);
         surpriseRoutine = StartCoroutine(SurpriseRoutine());
-        ShowClickEmoji();
     }
 
     private void PlayPendingSurprise()
     {
         if (!surprisePendingAfterTrade) return;
         surprisePendingAfterTrade = false;
-        if (isActiveAndEnabled && HasSurpriseFeedback)
-            PlaySurprise();
+        TryShowSurprise();
     }
 
     internal static bool HasCustomerAtScreenPoint(Vector2 screenPoint)
@@ -312,7 +299,7 @@ public class CustomerBlood : MonoBehaviour
 
     private IEnumerator SurpriseRoutine()
     {
-        if (!mutantRevealed && spriteRenderer != null && surpriseSprite != null) spriteRenderer.sprite = surpriseSprite;
+        if (!mutantRevealed && spriteRenderer != null) spriteRenderer.sprite = surpriseSprite;
         ResetWalkStretch();
         if (body != null)
         {
@@ -336,7 +323,6 @@ public class CustomerBlood : MonoBehaviour
     private void ClearSurprise(bool replayAfterTrade = false)
     {
         surprisePendingAfterTrade = replayAfterTrade && (surprisePendingAfterTrade || surpriseRoutine != null);
-        ClearClickEmoji();
         if (surpriseRoutine == null) return;
         StopCoroutine(surpriseRoutine);
         surpriseRoutine = null;
@@ -349,48 +335,12 @@ public class CustomerBlood : MonoBehaviour
             spriteRenderer.sprite = mutantRevealed && mutantSprite != null ? CurrentMutantSprite : normalSprite;
     }
 
-    private void ShowClickEmoji()
-    {
-        if (clickEmojiPrefab == null) return;
-        ClearClickEmoji();
-        clickEmojiInstance = Instantiate(clickEmojiPrefab, transform.position, Quaternion.identity);
-        ArcadePopup popup = clickEmojiInstance.GetComponent<ArcadePopup>();
-        if (popup != null) popup.Play(transform.position, transform);
-        clickEmojiRoutine = StartCoroutine(ClickEmojiRoutine(popup != null));
-    }
-
-    private IEnumerator ClickEmojiRoutine(bool usesPopupLifetime)
-    {
-        SortingGroup emojiSorting = EnsureEmojiSorting(clickEmojiInstance);
-        float elapsed = 0f;
-        while (clickEmojiInstance != null && (usesPopupLifetime || elapsed < SurpriseDuration))
-        {
-            FollowEmoji(clickEmojiInstance, emojiSorting);
-            yield return null;
-            elapsed += Time.deltaTime;
-        }
-        clickEmojiRoutine = null;
-        ClearClickEmoji();
-    }
-
-    private void ClearClickEmoji()
-    {
-        if (clickEmojiRoutine != null) StopCoroutine(clickEmojiRoutine);
-        clickEmojiRoutine = null;
-        if (clickEmojiInstance != null)
-        {
-            clickEmojiInstance.SetActive(false);
-            Destroy(clickEmojiInstance);
-        }
-        clickEmojiInstance = null;
-    }
-
     public void ShowSatisfactionEmoji(GameObject prefab)
     {
         if (!isActiveAndEnabled || prefab == null) return;
         ClearSatisfactionEmoji();
         satisfactionEmojiInstance = Instantiate(prefab, transform.position, Quaternion.identity);
-        // Transaction feedback has its own hold and fade, independent of the sniper hit popup.
+        // SatisfactionEmojiRoutine controls the hold and fade.
         foreach (ArcadePopup popup in satisfactionEmojiInstance.GetComponentsInChildren<ArcadePopup>(true))
             popup.enabled = false;
         satisfactionEmojiRoutine = StartCoroutine(SatisfactionEmojiRoutine());
@@ -745,7 +695,7 @@ public class CustomerBlood : MonoBehaviour
 
     private IEnumerator LifeCycleRoutine()
     {
-        float lifetime = Random.Range(15f, 20f);
+        float lifetime = Way.RandomTripDuration();
         lifeEndTime = TripTime + lifetime;
 
         ApplyVisualState(VisualState.Walking);
@@ -792,7 +742,7 @@ public class CustomerBlood : MonoBehaviour
 
         if (currentWay != null)
         {
-            int nextRouteNodeIndex = GetNextWayNodeIndex();
+            int nextRouteNodeIndex = currentWay.GetRoamNodeIndex(routeSequenceIndex, currentRouteNodeIndex, ref routeTravelDirection);
             if (nextRouteNodeIndex >= 0)
                 yield return MoveToRouteNodeRoutine(nextRouteNodeIndex);
             else
@@ -1067,34 +1017,6 @@ public class CustomerBlood : MonoBehaviour
     {
         position.z = fixedZ;
         return position;
-    }
-
-    private int GetNextWayNodeIndex()
-    {
-        if (currentWay == null)
-            return -1;
-
-        if (currentRouteNodeIndex < 0)
-            return currentWay.GetFirstRouteNodeIndex(routeSequenceIndex);
-
-        if (routeTravelDirection >= 0)
-        {
-            int nextIndex = currentWay.GetNextRouteNodeIndexNoLoop(routeSequenceIndex, currentRouteNodeIndex);
-            if (nextIndex >= 0)
-                return nextIndex;
-
-            routeTravelDirection = -1;
-            int previousIndex = currentWay.GetPreviousRouteNodeIndexNoLoop(routeSequenceIndex, currentRouteNodeIndex);
-            return previousIndex >= 0 ? previousIndex : currentRouteNodeIndex;
-        }
-
-        int reverseIndex = currentWay.GetPreviousRouteNodeIndexNoLoop(routeSequenceIndex, currentRouteNodeIndex);
-        if (reverseIndex >= 0)
-            return reverseIndex;
-
-        routeTravelDirection = 1;
-        int forwardIndex = currentWay.GetNextRouteNodeIndexNoLoop(routeSequenceIndex, currentRouteNodeIndex);
-        return forwardIndex >= 0 ? forwardIndex : currentRouteNodeIndex;
     }
 
     private IEnumerator ReturnAlongRouteSequence()
@@ -1957,7 +1879,6 @@ public class CustomerBlood : MonoBehaviour
     {
         RefreshSpriteRendererCache();
         if (satisfactionEmojiInstance != null) satisfactionEmojiInstance.SetActive(visible);
-        if (clickEmojiInstance != null) clickEmojiInstance.SetActive(visible);
 
         if (bodyCollider != null)
             bodyCollider.enabled = visible;

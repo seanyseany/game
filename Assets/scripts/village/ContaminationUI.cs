@@ -1,5 +1,6 @@
 using TMPro;
 using UnityEngine;
+using UnityEngine.Serialization;
 
 [DisallowMultipleComponent]
 [RequireComponent(typeof(MutantTrigger), typeof(CanvasGroup))]
@@ -9,11 +10,12 @@ public sealed class ContaminationUI : MonoBehaviour
     [SerializeField] private RectTransform timeGauge;
 
     [Header("Entrance and Exit")]
-    [SerializeField, Min(0.01f), Tooltip("화면 위에서 내려오거나 화면 위로 빠져나가는 시간(초)")]
-    private float dropDuration = 0.16f;
-    [SerializeField, Min(0f), Tooltip("목표 지점을 지나 더 내려가는 거리")]
+    [FormerlySerializedAs("dropDuration")]
+    [SerializeField, Min(0.01f), Tooltip("화면 오른쪽에서 들어오거나 오른쪽으로 빠져나가는 시간(초)")]
+    private float slideDuration = 0.16f;
+    [SerializeField, Min(0f), Tooltip("목표 지점을 지나 왼쪽으로 더 이동하는 거리")]
     private float overshoot = 18f;
-    [SerializeField, Min(0.01f), Tooltip("등장할 때 제자리로 돌아오거나 퇴장 직전 살짝 내려가는 시간(초)")]
+    [SerializeField, Min(0.01f), Tooltip("등장 후 제자리로 돌아오거나 퇴장 직전 왼쪽으로 살짝 이동하는 시간(초)")]
     private float settleDuration = 0.12f;
 
     private MutantTrigger source;
@@ -53,7 +55,7 @@ public sealed class ContaminationUI : MonoBehaviour
     private void RefreshPanel(bool initialize)
     {
         bool active = source.TryGetWaveTiming(out float elapsed, out float remaining);
-        float duration = dropDuration + settleDuration;
+        float duration = slideDuration + settleDuration;
         // Reverse the same motion in place, even if the next wave interrupts the exit.
         motionTime = initialize ? Mathf.Min(elapsed, duration)
             : Mathf.MoveTowards(motionTime, active ? duration : 0f, Time.deltaTime);
@@ -68,22 +70,24 @@ public sealed class ContaminationUI : MonoBehaviour
         }
 
         if (group.alpha == 0f) group.alpha = 1f;
-        // The solid quad extends under guageLine. Keep its left edge fixed as time runs out.
+        // Keep the gauge's left edge fixed as time runs out.
         if (active) timeGauge.localScale = new Vector3(remaining, 1f, 1f);
         if (motionTime == duration && panel.anchoredPosition == restPosition) return;
-        float y = restPosition.y;
-        if (motionTime < dropDuration)
+        float x = restPosition.x;
+        if (motionTime < slideDuration)
         {
-            // The panel is anchored at the top of CanvasDynamic.
-            float start = panel.rect.height;
-            float t = motionTime / dropDuration;
-            y = Mathf.Lerp(start, restPosition.y - overshoot, t * t);
+            // Start with the panel's left edge at the right edge of CanvasDynamic.
+            var parent = (RectTransform)panel.parent;
+            float anchorX = Mathf.Lerp(panel.anchorMin.x, panel.anchorMax.x, panel.pivot.x);
+            float start = parent.rect.width * (1f - anchorX) - panel.rect.xMin * panel.localScale.x;
+            float t = motionTime / slideDuration;
+            x = Mathf.Lerp(start, restPosition.x - overshoot, t * t);
         }
         else if (motionTime < duration)
         {
-            float t = (motionTime - dropDuration) / settleDuration;
-            y -= overshoot * (1f - t) * (1f - t);
+            float t = (motionTime - slideDuration) / settleDuration;
+            x -= overshoot * (1f - t) * (1f - t);
         }
-        panel.anchoredPosition = new Vector2(restPosition.x, y);
+        panel.anchoredPosition = new Vector2(x, restPosition.y);
     }
 }

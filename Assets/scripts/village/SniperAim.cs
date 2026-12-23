@@ -5,6 +5,17 @@ using Random = UnityEngine.Random;
 [DisallowMultipleComponent]
 public sealed class SniperAim : MonoBehaviour
 {
+    private const float ImpactTriggerScale = 0.3f;
+    private const float DestroyScale = 2f;
+
+    private sealed class BulletVisual
+    {
+        public SpriteRenderer view;
+        public double firedAt;
+        public bool hit;
+        public Pose pose;
+    }
+
     private readonly struct AimLine
     {
         private readonly Transform line;
@@ -52,6 +63,10 @@ public sealed class SniperAim : MonoBehaviour
     [Header("Bullet")]
     [SerializeField] private Sprite bulletSprite;
     [SerializeField, Min(0.01f), Tooltip("초당 줄어드는 원래 크기의 비율")] private float bulletShrinkSpeed = 7f;
+    [SerializeField, InspectorName("Sniper Bullet Destroy"), Tooltip("명중한 총알이 30%로 줄어들면 파괴 스프라이트를 발사 전 총알 스케일의 2배로 재생합니다. 빈 칸은 건너뜁니다.")]
+    private Sprite[] sniperBulletDestroySprites;
+    [SerializeField, Min(0.01f), Tooltip("명중 스프라이트 한 장을 표시하는 시간(초)")]
+    private float sniperBulletDestroyFrameSeconds = 0.04f;
 
     [Header("Drag Rotation")]
     [SerializeField, Min(0.01f)] private float rotationInterval = 0.8f;
@@ -66,6 +81,8 @@ public sealed class SniperAim : MonoBehaviour
     private Transform aimBody;
     private Vector3 bodyScale;
     private SpriteRenderer bulletPos;
+    private readonly List<BulletVisual> bullets = new List<BulletVisual>(4);
+    private Pose bulletOrigin;
     private Vector3 restPosition;
     private Vector3 bulletScale;
     private bool held;
@@ -101,9 +118,17 @@ public sealed class SniperAim : MonoBehaviour
         aimLines.Clear();
         if (aimBody != null) aimBody.localScale = bodyScale;
         aimBody = null;
+        for (int i = 1; i < bullets.Count; i++)
+        {
+            bullets[i].view.enabled = false;
+            Destroy(bullets[i].view.gameObject);
+        }
+        bullets.Clear();
         if (bulletPos != null)
         {
             bulletPos.enabled = false;
+            bulletPos.sprite = bulletSprite;
+            bulletPos.transform.SetLocalPositionAndRotation(bulletOrigin.position, bulletOrigin.rotation);
             bulletPos.transform.localScale = bulletScale;
             bulletPos = null;
         }
@@ -130,9 +155,11 @@ public sealed class SniperAim : MonoBehaviour
         }
         if (bulletPos != null)
         {
+            bulletOrigin = new Pose(bulletPos.transform.localPosition, bulletPos.transform.localRotation);
             bulletScale = bulletPos.transform.localScale;
             bulletPos.sprite = bulletSprite;
             bulletPos.enabled = false;
+            bullets.Add(new BulletVisual { view = bulletPos });
         }
         SampleLines(0f);
         activeGroup.gameObject.SetActive(true);
@@ -158,13 +185,60 @@ public sealed class SniperAim : MonoBehaviour
         dragging = false;
     }
 
-    internal void PlayShot()
+    internal void PlayShot(bool hitTarget)
     {
         shotTime = Time.timeAsDouble;
         SampleLines(0f);
-        if (bulletPos == null) return;
-        bulletPos.transform.localScale = bulletScale;
-        bulletPos.enabled = bulletSprite != null;
+        if (bulletPos == null || bulletSprite == null) return;
+
+        // Reuse renderers across bursts without interrupting a previous hit.
+        BulletVisual bullet = bullets.Find(b => !b.view.enabled || !b.hit);
+        if (bullet == null)
+        {
+            bullet = new BulletVisual { view = Instantiate(bulletPos, activeGroup) };
+            bullets.Add(bullet);
+        }
+        Transform t = bullet.view.transform;
+        t.SetLocalPositionAndRotation(bulletOrigin.position, bulletOrigin.rotation);
+        t.localScale = bulletScale;
+        bullet.pose = new Pose(t.position, t.rotation);
+        bullet.firedAt = shotTime;
+        bullet.hit = hitTarget && sniperBulletDestroySprites != null &&
+            System.Array.Exists(sniperBulletDestroySprites, sprite => sprite != null);
+        bullet.view.sprite = bulletSprite;
+        bullet.view.enabled = true;
+    }
+
+    private bool SampleBullet(BulletVisual bullet, double now)
+    {
+        SpriteRenderer view = bullet.view;
+        if (!view.enabled) return false;
+        float elapsed = (float)(now - bullet.firedAt);
+        float speed = Mathf.Max(0.01f, bulletShrinkSpeed);
+        float impactTime = (1f - ImpactTriggerScale) / speed;
+        if (bullet.hit)
+            view.transform.SetPositionAndRotation(bullet.pose.position, bullet.pose.rotation);
+        if (!bullet.hit || elapsed < impactTime)
+        {
+            float scale = Mathf.Max(0f, 1f - elapsed * speed);
+            view.transform.localScale = bulletScale * scale;
+            view.enabled = scale > 0f;
+            return view.enabled;
+        }
+
+        int frame = Mathf.FloorToInt((elapsed - impactTime) / Mathf.Max(0.01f, sniperBulletDestroyFrameSeconds));
+        foreach (Sprite sprite in sniperBulletDestroySprites)
+        {
+            if (sprite == null) continue;
+            if (frame-- > 0) continue;
+            view.transform.localScale = bulletScale * DestroyScale;
+            view.sprite = sprite;
+            return true;
+        }
+        view.enabled = false;
+        view.transform.localScale = bulletScale;
+        view.sprite = bulletSprite;
+        return false;
     }
 
     private bool SampleLines(float elapsed)
@@ -206,16 +280,15 @@ public sealed class SniperAim : MonoBehaviour
             transform.Rotate(0f, 0f, step);
             turnRemaining -= step;
         }
+    }
 
+    private void LateUpdate()
+    {
+        // Apply world-space impact poses after pointer movement and queued shots.
         if (double.IsNegativeInfinity(shotTime)) return;
-        float elapsed = (float)(Time.timeAsDouble - shotTime);
-        bool moving = SampleLines(elapsed);
-        if (bulletPos != null && bulletPos.enabled)
-        {
-            float scale = Mathf.Max(0f, 1f - elapsed * bulletShrinkSpeed);
-            bulletPos.transform.localScale = bulletScale * scale;
-            if (scale == 0f) bulletPos.enabled = false;
-        }
-        if (!moving && (bulletPos == null || !bulletPos.enabled)) shotTime = double.NegativeInfinity;
+        double now = Time.timeAsDouble;
+        bool moving = SampleLines((float)(now - shotTime));
+        foreach (BulletVisual bullet in bullets) moving |= SampleBullet(bullet, now);
+        if (!moving) shotTime = double.NegativeInfinity;
     }
 }

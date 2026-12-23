@@ -309,7 +309,7 @@ public class BuildingListUI : ShopSectionUI
             buildingButtons[i].interactable = item.CanBuy;
             Text label = buildingButtons[i].GetComponentInChildren<Text>();
             if (label != null)
-                label.text = item.Status;
+                label.text = item.Details;
         }
 
         bool confirmationActive = confirmationRoot != null && confirmationRoot.activeSelf;
@@ -327,6 +327,16 @@ public class BuildingListUI : ShopSectionUI
 
     internal override void RefreshShopCatalog() => RefreshCatalog();
     internal override int ShopItemCount => entries.Count;
+    internal override int ResolveShopIndex(int slot, GameObject source)
+    {
+        // The catalog is sorted by name, independently of the showcase order.
+        if (source.TryGetComponent<Lift>(out _))
+            return entries.FindIndex(entry => entry.entryType == CatalogEntryType.LiftToken);
+        return entries.FindIndex(entry =>
+            (entry.prefab != null && entry.prefab.gameObject == source) ||
+            (entry.specialPrefab != null && entry.specialPrefab.gameObject == source));
+    }
+
     internal override void BuyShopItem(int index) => Purchase(index);
 
     internal override ShopItem GetShopItem(int index)
@@ -346,16 +356,15 @@ public class BuildingListUI : ShopSectionUI
         bool canAfford = village != null && village.CurrentOxygen >= price;
         bool unlocked = village != null && village.IsVillageLevelUnlocked(entry.requiredVillageLevel);
         string status = !unlocked ? $"{entry.displayName}\n마을 {entry.requiredVillageLevel}레벨에 해금"
-            : isLift ? BuildLiftButtonLabel(entry, state, price, canPlace, canAfford)
-            : BuildStandardButtonLabel(entry, state, price, canPlace, canAfford);
-        string prices = isBuilding
-            ? $"{ShopItem.LevelPrice(1, entry.level1Price)}   {ShopItem.LevelPrice(2, entry.level2Price)}"
+            : BuildPurchaseStatus(entry, state, canPlace, canAfford);
+        string priceLabel = !canPurchase ? null
+            : isBuilding ? ShopItem.LevelPrice(state == BuildingPurchaseState.Level1Placed ? 2 : 1, price)
             : $"O2 {price}";
         Sprite sprite = isBuilding
             ? (state == BuildingPurchaseState.Complete ? entry.prefab.Level2Sprite : entry.prefab.Level1Sprite)
             : entry.specialPrefab != null ? entry.specialPrefab.GetComponentInChildren<SpriteRenderer>(true)?.sprite
             : registeredLiftSpot != null ? registeredLiftSpot.GetComponentInChildren<SpriteRenderer>(true)?.sprite : null;
-        return new ShopItem(entry.displayName, status, prices, sprite, unlocked && canPurchase && canPlace && canAfford);
+        return new ShopItem(entry.displayName, status, priceLabel, sprite, unlocked && canPurchase && canPlace && canAfford);
     }
 
     private void HandlePurchase(int index)
@@ -789,76 +798,28 @@ public class BuildingListUI : ShopSectionUI
         registeredLiftSpot = FindFirstObjectByType<LiftSpot>(FindObjectsInactive.Include);
     }
 
-    private static string BuildStandardButtonLabel(BuildingCatalogEntry entry, BuildingPurchaseState purchaseState, int price, bool canPlace, bool canAfford)
+    private string BuildPurchaseStatus(BuildingCatalogEntry entry, BuildingPurchaseState state, bool canPlace, bool canAfford)
     {
-        if (entry != null && entry.entryType == CatalogEntryType.SpecialBuilding)
+        string title = entry.displayName;
+        if (entry.entryType == CatalogEntryType.LiftToken)
         {
-            string priceText = $"{entry.displayName}  특별빌딩 O2 {entry.level1Price}";
-            if (purchaseState == BuildingPurchaseState.SpecialPlaced)
-                return $"{entry.displayName}\n설치 완료";
-            if (!canPlace)
-                return $"{priceText}\n빈 슬롯 없음";
-            if (!canAfford)
-                return $"{priceText}\n구매 O2 {price} 부족";
-            return $"{priceText}\n구매 O2 {price}";
+            title += $" {GetInstalledLiftCount()}/{GetTotalLiftCount()}";
+            if (state == BuildingPurchaseState.Complete) return $"{title}\n모든 리프트 설치 완료";
+            if (!canPlace) return $"{title}\n설치 가능한 빈 리프트 스팟 없음";
+            return $"{title}\n빈 스팟에 랜덤 설치" + (canAfford ? "" : " (산소 부족)");
         }
 
-        if (entry != null && entry.entryType == CatalogEntryType.LiftToken)
+        switch (state)
         {
-            string priceText = $"{entry.displayName}  O2 {entry.level1Price}";
-            if (purchaseState == BuildingPurchaseState.Complete)
-                return $"{entry.displayName}\n구매 완료";
-            if (!canAfford)
-                return $"{priceText}\n구매 O2 {price} 부족";
-            return $"{priceText}\n구매 O2 {price}";
+            case BuildingPurchaseState.Level1Constructing: return $"{title}\n1렙 건설 중";
+            case BuildingPurchaseState.Level2Constructing: return $"{title}\n2렙 건설 중";
+            case BuildingPurchaseState.SpecialPlaced: return $"{title}\n설치 완료";
+            case BuildingPurchaseState.Complete: return $"{title}\n구매 완료";
         }
 
-        if (purchaseState == BuildingPurchaseState.Level1Available)
-        {
-            string priceText = $"{entry.displayName}  1렙 O2 {entry.level1Price}";
-            if (!canPlace)
-                return $"{priceText}\n빈 슬롯 없음";
-            if (!canAfford)
-                return $"{priceText}\n1렙 구매 O2 {price} 부족";
-            return $"{priceText}\n1렙 구매 O2 {price}";
-        }
-
-        if (purchaseState == BuildingPurchaseState.Level1Constructing)
-            return $"{entry.displayName}\n1렙 건설 중";
-
-        if (purchaseState == BuildingPurchaseState.Level1Placed)
-        {
-            string priceText = $"{entry.displayName}  2렙 O2 {entry.level2Price}";
-            if (!canAfford)
-                return $"{priceText}\n2렙 구매 O2 {price} 부족";
-            return $"{priceText}\n2렙 구매 O2 {price}";
-        }
-
-        if (purchaseState == BuildingPurchaseState.Level2Constructing)
-            return $"{entry.displayName}\n2렙 건설 중";
-
-        return $"{entry.displayName}\n구매 완료";
-    }
-
-    private string BuildLiftButtonLabel(BuildingCatalogEntry entry, BuildingPurchaseState purchaseState, int price, bool canPlace, bool canAfford)
-    {
-        if (entry != null && entry.entryType == CatalogEntryType.LiftToken)
-        {
-            int installedCount = GetInstalledLiftCount();
-            int totalCount = GetTotalLiftCount();
-            string title = $"{entry.displayName} {installedCount}/{totalCount}";
-            string priceText = $"{title}  O2 {price}";
-
-            if (purchaseState == BuildingPurchaseState.Complete)
-                return $"{title}\n모든 리프트 설치 완료";
-            if (!canPlace)
-                return $"{priceText}\n설치 가능한 빈 리프트 스팟 없음";
-            if (!canAfford)
-                return $"{priceText}\n설치: 빈 스팟 중 랜덤\n구매 O2 {price} 부족";
-            return $"{priceText}\n설치: 빈 스팟 중 랜덤";
-        }
-
-        return BuildStandardButtonLabel(entry, purchaseState, price, canPlace, canAfford);
+        if (entry.entryType == CatalogEntryType.SpecialBuilding) title += "  특별빌딩";
+        if (!canPlace) return $"{title}\n빈 슬롯 없음";
+        return canAfford ? title : $"{title}\n산소 부족";
     }
 
     private static Text CreateText(string name, Transform parent, Font font, int fontSize, TextAnchor alignment)

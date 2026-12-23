@@ -22,6 +22,8 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
     [SerializeField, Min(0f)] private float shakeDuration = 0.12f;
 
     private readonly List<Collider2D> overlaps = new List<Collider2D>(16);
+    private readonly HashSet<Villan> villansHitThisShot = new HashSet<Villan>();
+    private readonly HashSet<VillageEnergy> energyHitThisShot = new HashSet<VillageEnergy>();
     private readonly HashSet<CustomerBlood> surprisedAtAim = new HashSet<CustomerBlood>();
     private Vector2 lastShotPosition;
     private readonly ContactFilter2D shotFilter = new ContactFilter2D { useTriggers = true };
@@ -182,17 +184,35 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
 
     private void TryFire(IReadOnlyList<Collider2D> hits)
     {
-        // Customers can be hit even between mutant waves.
+        bool hitTarget = false;
+        // Multiple colliders count once per bullet, including each shot in a burst.
+        villansHitThisShot.Clear();
+        energyHitThisShot.Clear();
         for (int i = 0; i < hits.Count; i++)
         {
             Collider2D hit = hits[i];
-            if (hit == null || hit.attachedRigidbody == null ||
-                !hit.attachedRigidbody.TryGetComponent(out CustomerBlood customer)) continue;
-            if (!customer.IsMutant && hit == customer.ShotCollider && surprisedAtAim.Add(customer))
-                customer.TryShowSurprise();
+            if (hit == null) continue;
+            if (hit.GetComponentInParent<VillageEnergy>() is VillageEnergy energy && hit == energy.ShotCollider)
+            {
+                if (energyHitThisShot.Add(energy)) hitTarget |= energy.TakeSniperHit();
+                continue;
+            }
+            Rigidbody2D body = hit.attachedRigidbody;
+            if (body == null) continue;
+            if (body.TryGetComponent(out Villan villan))
+            {
+                if (villansHitThisShot.Add(villan)) hitTarget |= villan.TakeDamage(1);
+                continue;
+            }
+            if (body.TryGetComponent(out CustomerBlood customer) && customer.isActiveAndEnabled &&
+                !customer.IsMutant && hit == customer.ShotCollider)
+            {
+                hitTarget = true;
+                if (surprisedAtAim.Add(customer)) customer.TryShowSurprise();
+            }
         }
-        mutantTrigger.TryResolveShot(hits);
-        aimEffects?.PlayShot();
+        hitTarget |= mutantTrigger.TryResolveShot(hits);
+        aimEffects?.PlayShot(hitTarget);
         shakeStartedAt = Time.timeAsDouble;
     }
 
@@ -202,6 +222,7 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
     private void LateUpdate()
     {
         if (Active != this) return;
+        PositionSelector();
         // Process the queued shot after EventSystem so a new press always takes priority.
         if (remainingShots > 0 && Time.timeAsDouble >= nextShotAt) FireNext();
         float elapsed = (float)(Time.timeAsDouble - shakeStartedAt);

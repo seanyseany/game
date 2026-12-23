@@ -39,6 +39,8 @@ public class EntranceManagement : MonoBehaviour
 
     private readonly List<WayAllocation> activeAllocations = new List<WayAllocation>();
     private readonly List<CustomerBlood> activeCustomers = new List<CustomerBlood>();
+    private readonly List<VillageEnergy> activeEnergy = new List<VillageEnergy>();
+    private readonly List<(Way way, Entrance entrance, int route)> energySpawns = new();
     private readonly HashSet<CustomerBlood> activeMutants = new HashSet<CustomerBlood>();
     private MutantTrigger mutantTrigger;
     private Vector3? lastMutantSpawn;
@@ -76,11 +78,14 @@ public class EntranceManagement : MonoBehaviour
         mutantTrigger = FindFirstObjectByType<MutantTrigger>();
 
         readySpawnTokens = RefreshBloodCapacity();
+        SyncEnergy();
         spawnRoutine = StartCoroutine(SpawnLoop());
     }
 
     private void OnDestroy()
     {
+        foreach (VillageEnergy energy in activeEnergy)
+            if (energy != null) Destroy(energy.gameObject);
         if (Instance == this)
             Instance = null;
     }
@@ -178,12 +183,66 @@ public class EntranceManagement : MonoBehaviour
         return mutant;
     }
 
+    private void SyncEnergy()
+    {
+        if (customerBloodManagement == null) return;
+        int level = VillageManagement.Instance != null ? VillageManagement.Instance.VillageLevel : 1;
+        var settings = customerBloodManagement.GetEnergyLevel(level);
+        int target = settings != null ? Mathf.Max(0, settings.totalCount) : 0;
+
+        // Keep surviving types on level changes, including their accumulated hits.
+        int remaining = target;
+        for (int i = activeEnergy.Count - 1; i >= 0; i--)
+        {
+            VillageEnergy energy = activeEnergy[i];
+            if (energy != null && !energy.IsDying)
+            {
+                if (remaining > 0 && energy.isActiveAndEnabled && settings.prefabs.Contains(energy.SourcePrefab))
+                {
+                    remaining--;
+                    continue;
+                }
+                energy.Despawn();
+            }
+            activeEnergy.RemoveAt(i);
+        }
+
+        // Draw without replacement so a batch spreads across available ways.
+        energySpawns.Clear();
+        while (remaining > 0)
+        {
+            VillageEnergy prefab = settings.PickPrefab();
+            if (prefab == null) break;
+            if (energySpawns.Count == 0) CollectEnergySpawns();
+            if (energySpawns.Count == 0) break;
+            int index = Random.Range(0, energySpawns.Count);
+            var spawn = energySpawns[index];
+            energySpawns.RemoveAt(index);
+            VillageEnergy energy = Instantiate(prefab);
+            energy.Initialize(prefab, spawn.way, spawn.entrance, spawn.route);
+            activeEnergy.Add(energy);
+            remaining--;
+        }
+    }
+
+    private void CollectEnergySpawns()
+    {
+        foreach (Way way in ways)
+        {
+            if (way == null || !way.isActiveAndEnabled || !way.TryGetSpawnEntrance(out Entrance entrance))
+                continue;
+            int route = way.GetRandomRouteSequenceIndex();
+            if (route != int.MinValue) energySpawns.Add((way, entrance, route));
+        }
+    }
+
     private IEnumerator SpawnLoop()
     {
         while (true)
         {
             yield return new WaitForSeconds(spawnInterval);
 
+            SyncEnergy();
             if (customerBloodManagement == null)
                 continue;
 

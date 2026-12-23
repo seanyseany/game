@@ -12,6 +12,8 @@ public class Villan : MonoBehaviour
     private static readonly List<Villan> activeVillans = new List<Villan>();
     internal static IReadOnlyList<Villan> ActiveVillans => activeVillans;
     private const float ArriveDistance = 0.03f;
+    private const float HitFlashDuration = 0.1f;
+    private const float HitFlashStrength = 0.8f;
     private const int SortingOrderOffsetCycle = 20;
     private static int nextSortingOrderOffset;
 
@@ -62,6 +64,8 @@ public class Villan : MonoBehaviour
     private Vector3 originalLocalEulerAngles;
     private int prefabPoolKey;
     private int baseSortingOrder;
+    private Color colorBeforeHit;
+    private double hitFlashUntil;
 
     public Transform AimTarget => aimTarget != null ? aimTarget : transform;
     public int VillageScoreDamage => Mathf.Max(0, villageScoreDamage);
@@ -73,6 +77,7 @@ public class Villan : MonoBehaviour
 
     private void OnDisable()
     {
+        ClearHitFlash();
         activeVillans.Remove(this);
     }
 
@@ -93,6 +98,9 @@ public class Villan : MonoBehaviour
 
     private void Update()
     {
+        if (hitFlashUntil > 0 && Time.timeAsDouble >= hitFlashUntil)
+            ClearHitFlash();
+
         if (dead || returningToPool || path == null)
             return;
 
@@ -132,6 +140,7 @@ public class Villan : MonoBehaviour
 
     public void Initialize(VillanPath nextPath, int nextLevel)
     {
+        ClearHitFlash();
         path = nextPath;
         dead = false;
         returningToPool = false;
@@ -149,14 +158,35 @@ public class Villan : MonoBehaviour
         ApplySpawnSortingOrderOffset();
     }
 
-    public void TakeDamage(int amount)
+    public bool TakeDamage(int amount)
     {
-        if (dead)
-            return;
+        if (dead || returningToPool || !isActiveAndEnabled)
+            return false;
 
+        ShowHitFlash();
         currentHitCount = Mathf.Max(0, currentHitCount - Mathf.Max(1, amount));
         if (currentHitCount <= 0)
             StartCoroutine(DieRoutine());
+        return true;
+    }
+
+    private void ShowHitFlash()
+    {
+        if (spriteRenderer == null) return;
+        if (hitFlashUntil == 0)
+        {
+            colorBeforeHit = spriteRenderer.color;
+            var red = new Color(1f, 0f, 0f, colorBeforeHit.a);
+            spriteRenderer.color = Color.Lerp(colorBeforeHit, red, HitFlashStrength);
+        }
+        hitFlashUntil = Time.timeAsDouble + HitFlashDuration;
+    }
+
+    private void ClearHitFlash()
+    {
+        if (hitFlashUntil > 0 && spriteRenderer != null)
+            spriteRenderer.color = colorBeforeHit;
+        hitFlashUntil = 0;
     }
 
     private void OnTriggerEnter2D(Collider2D other)

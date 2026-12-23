@@ -12,15 +12,17 @@ public sealed class VillageShopPanel : MonoBehaviour
     [Serializable]
     private sealed class ItemPresentation
     {
-        public VillageShopItemInfo informationPrefab;
-        public Sprite showcaseSprite;
+        [Tooltip("상품 원본 프리팹을 등록하면 해당 상품의 정보와 구매 상태를 연결합니다. 플레이어는 VillageManagement, 리프트는 Lift 원본을 사용합니다.")]
+        public GameObject informationPrefab;
+        [Tooltip("상점 미리보기용 프리팹. 자식 스프라이트와 애니메이션을 표시하며 게임 로직은 실행하지 않습니다. 비워 두면 기존 상품 이미지를 사용합니다.")]
+        public GameObject showcasePrefab;
     }
 
     [Serializable]
     private sealed class Category
     {
         public BoxCollider2D icon;
-        [Tooltip("상점 화면에 표시되는 목록 순서대로 항목별 미리보기를 덮어쓸 수 있습니다.")]
+        [Tooltip("쇼케이스와 상품 원본을 한 쌍으로 등록합니다. 오일, 터렛, 플레이어는 구매 슬롯 순서에 맞추세요.")]
         public ItemPresentation[] items = Array.Empty<ItemPresentation>();
     }
 
@@ -43,6 +45,7 @@ public sealed class VillageShopPanel : MonoBehaviour
     private const float ListVerticalPadding = 10f;
 
     private readonly List<Image> rowSelections = new List<Image>();
+    private readonly List<(int catalogIndex, ItemPresentation presentation)> rows = new();
     private SpriteRenderer[] iconSelections;
     private Sprite iconSelectionSprite;
     private Sprite rowSelectionSprite;
@@ -53,12 +56,13 @@ public sealed class VillageShopPanel : MonoBehaviour
     private ShopSectionUI[] sections;
     private ScrollRect listScroll;
     private RectTransform informationCanvas;
-    private VillageShopItemInfo currentInfoPrefab;
     private VillageShopItemInfo currentInfo;
     private int selectedCategory;
     private int selectedRow = -1;
     private bool confirmingPurchase;
     private Vector3 showcaseScale;
+    private GameObject currentShowcasePrefab;
+    private GameObject showcaseRoot;
 
     private Vector2 RowSize => new Vector2(listScreen.size.x * PixelsPerUnit - 2f * ListHorizontalPadding,
         ((RectTransform)listBoxPrefab.transform).sizeDelta.y);
@@ -128,13 +132,41 @@ public sealed class VillageShopPanel : MonoBehaviour
         SelectRow(rowSelections.Count > 0 ? 0 : -1);
     }
 
+    private void BindRows(ShopSectionUI section)
+    {
+        rows.Clear();
+        if (section == null) return;
+
+        var items = categories[selectedCategory].items;
+        var used = new bool[section.ShopItemCount];
+        for (int slot = 0; slot < items.Length; slot++)
+        {
+            ItemPresentation presentation = items[slot];
+            GameObject source = presentation?.informationPrefab;
+            if (source == null) continue;
+            int index = section.ResolveShopIndex(slot, source);
+            if (index < 0 || used[index]) continue;
+            used[index] = true;
+            rows.Add((index, presentation));
+        }
+
+        // Unassigned or unavailable references must never put another product under a preview.
+        for (int index = 0; index < used.Length; index++)
+        {
+            if (used[index]) continue;
+            ItemPresentation fallback = index < items.Length ? items[index] : null;
+            rows.Add((index, fallback?.informationPrefab == null ? fallback : null));
+        }
+    }
+
     private void RebuildRows(ShopSectionUI section)
     {
         for (int i = listScroll.content.childCount - 1; i >= 0; i--)
             DeliveryView.Remove(listScroll.content.GetChild(i).gameObject);
         rowSelections.Clear();
 
-        int count = section != null ? section.ShopItemCount : 0;
+        BindRows(section);
+        int count = rows.Count;
         Vector2 rowSize = RowSize;
         float rowStride = rowSize.y + RowSpacing;
         for (int i = 0; i < count; i++)
@@ -148,7 +180,7 @@ public sealed class VillageShopPanel : MonoBehaviour
             rect.anchoredPosition = new Vector2(0f, -ListVerticalPadding - index * rowStride);
             row.onClick.AddListener(() => SelectRow(index));
             ButtonPressFeedback.Attach(row);
-            string title = section.GetShopItem(index).Title;
+            string title = section.GetShopItem(rows[index].catalogIndex).Title;
             TMP_Text label = row.GetComponentInChildren<TMP_Text>();
             if (label != null)
             {
@@ -198,40 +230,104 @@ public sealed class VillageShopPanel : MonoBehaviour
 
         if (!hasItem)
         {
-            showcase.sprite = null;
+            ShowPreview(null, null);
             if (currentInfo != null)
                 currentInfo.gameObject.SetActive(false);
             return;
         }
 
-        ItemPresentation[] entries = categories[selectedCategory].items;
-        ItemPresentation presentation = selectedRow < entries.Length ? entries[selectedRow] : null;
-        Sprite preview = presentation?.showcaseSprite;
-        if (preview == null)
-            preview = selectedCategory == 1 && selectedRow < playerSprites.Length ? playerSprites[selectedRow] : item.Sprite;
-        showcase.sprite = preview;
-        if (preview != null)
-        {
-            Vector3 size = preview.bounds.size;
-            float fit = Mathf.Min(2.45f / Mathf.Max(size.x, 0.01f), 1.5f / Mathf.Max(size.y, 0.01f));
-            showcase.transform.localScale = showcaseScale * fit;
-        }
+        var (catalogIndex, presentation) = rows[selectedRow];
+        Sprite fallback = selectedCategory == 1 && catalogIndex < playerSprites.Length ? playerSprites[catalogIndex] : item.Sprite;
+        ShowPreview(presentation?.showcasePrefab, fallback);
 
-        VillageShopItemInfo prefab = presentation?.informationPrefab;
-        if (prefab == null)
-            prefab = defaultInformationPrefab;
-        if (prefab == null)
-            return;
-        if (currentInfo == null || currentInfoPrefab != prefab)
+        if (currentInfo == null)
         {
-            if (currentInfo != null)
-                DeliveryView.Remove(currentInfo.gameObject);
-            currentInfo = Instantiate(prefab, informationCanvas, false);
-            currentInfoPrefab = prefab;
+            if (defaultInformationPrefab == null) return;
+            currentInfo = Instantiate(defaultInformationPrefab, informationCanvas, false);
             currentInfo.Bind();
         }
         currentInfo.gameObject.SetActive(true);
         currentInfo.Show(item, confirmingPurchase);
+    }
+
+    private static float PreviewFit(Vector3 size) =>
+        Mathf.Min(2.45f / Mathf.Max(size.x, 0.01f), 1.5f / Mathf.Max(size.y, 0.01f));
+
+    private void ShowPreview(GameObject prefab, Sprite fallback)
+    {
+        if (showcaseRoot != null && prefab != null && prefab == currentShowcasePrefab)
+            return;
+
+        ClearPreview();
+        showcase.sprite = prefab == null ? fallback : null;
+        showcase.transform.localScale = showcaseScale;
+        if (prefab == null)
+        {
+            if (fallback != null)
+                showcase.transform.localScale *= PreviewFit(fallback.bounds.size);
+            return;
+        }
+
+        currentShowcasePrefab = prefab;
+        showcaseRoot = new GameObject("Shop Preview", typeof(SortingGroup));
+        showcaseRoot.SetActive(false);
+        showcaseRoot.transform.SetParent(showcase.transform, false);
+        var group = showcaseRoot.GetComponent<SortingGroup>();
+        group.sortingLayerID = showcase.sortingLayerID;
+        group.sortingOrder = showcase.sortingOrder;
+
+        // Keep the clone inactive until gameplay components are gone, including Awake handlers.
+        GameObject model = Instantiate(prefab, showcaseRoot.transform, false);
+        model.transform.localPosition = Vector3.zero;
+        model.SetActive(true);
+        foreach (var body in model.GetComponentsInChildren<Rigidbody2D>(true)) body.simulated = false;
+        foreach (var hitbox in model.GetComponentsInChildren<Collider2D>(true)) hitbox.enabled = false;
+        foreach (var canvas in model.GetComponentsInChildren<Canvas>(true)) canvas.enabled = false;
+        foreach (var animator in model.GetComponentsInChildren<Animator>(true)) animator.fireEvents = false;
+        var scripts = model.GetComponentsInChildren<MonoBehaviour>(true);
+        foreach (var script in scripts)
+        {
+            if (script == null) continue;
+            if (Application.isPlaying) Destroy(script);
+            else DestroyImmediate(script);
+        }
+        if (Application.isPlaying && scripts.Length > 0)
+            StartCoroutine(ShowAfterScriptsRemoved(showcaseRoot));
+        else
+            FitPreview(showcaseRoot);
+    }
+
+    private System.Collections.IEnumerator ShowAfterScriptsRemoved(GameObject root)
+    {
+        yield return null;
+        if (root != null && root == showcaseRoot)
+            FitPreview(root);
+    }
+
+    private void FitPreview(GameObject root)
+    {
+        root.SetActive(true);
+        Bounds? bounds = null;
+        foreach (var part in root.GetComponentsInChildren<SpriteRenderer>())
+        {
+            if (!part.enabled || part.sprite == null) continue;
+            Bounds combined = bounds ?? part.bounds;
+            combined.Encapsulate(part.bounds);
+            bounds = combined;
+        }
+        if (!bounds.HasValue) return;
+
+        Transform anchor = showcase.transform;
+        float fit = PreviewFit(anchor.InverseTransformVector(bounds.Value.size));
+        root.transform.localScale = Vector3.one * fit;
+        root.transform.localPosition = -anchor.InverseTransformPoint(bounds.Value.center) * fit;
+    }
+
+    private void ClearPreview()
+    {
+        DeliveryView.Remove(showcaseRoot);
+        showcaseRoot = null;
+        currentShowcasePrefab = null;
     }
 
     private void BuySelectedItem()
@@ -249,16 +345,18 @@ public sealed class VillageShopPanel : MonoBehaviour
         }
 
         confirmingPurchase = false;
-        section.BuyShopItem(selectedRow);
-        RefreshSelectedItem();
+        section.BuyShopItem(rows[selectedRow].catalogIndex);
+        if (isActiveAndEnabled)
+            RefreshSelectedItem();
     }
 
     private bool TryGetSelectedItem(out ShopSectionUI section, out ShopItem item)
     {
         section = sections[selectedCategory];
-        if (section != null && selectedRow >= 0 && selectedRow < section.ShopItemCount)
+        if (section != null && selectedRow >= 0 && selectedRow < rows.Count &&
+            rows[selectedRow].catalogIndex < section.ShopItemCount)
         {
-            item = section.GetShopItem(selectedRow);
+            item = section.GetShopItem(rows[selectedRow].catalogIndex);
             return true;
         }
 
@@ -314,6 +412,7 @@ public sealed class VillageShopPanel : MonoBehaviour
 
     private void OnDisable()
     {
+        ClearPreview();
         if (DeliveryRuntime.Current != null)
             DeliveryRuntime.Current.CancelDrag(this);
     }

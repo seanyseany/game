@@ -25,7 +25,7 @@ public sealed class VillageShopItemInfo : MonoBehaviour
     internal void Show(ShopItem item, bool confirming)
     {
         details.text = confirming
-            ? $"{item.Title}\n{item.Prices}\n한 번 더 눌러 구매 확인"
-            : string.IsNullOrEmpty(item.Prices) ? item.Status : item.Status + "\n" + item.Prices;
+            ? $"{item.Title}\n{item.Price}\n한 번 더 눌러 구매 확인"
+            : item.Details;
     }
 }

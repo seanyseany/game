@@ -16,10 +16,38 @@ public class CustomerBloodManagement : MonoBehaviour
         public List<BloodEntry> entries = new List<BloodEntry>();
     }
 
+    [System.Serializable]
+    public class EnergyLevel
+    {
+        [Range(1, VillageManagement.MaxVillageLevel)] public int villageLevel = 1;
+        [Min(0), Tooltip("이 레벨에서 마을에 동시에 존재할 에너지 개수")]
+        public int totalCount = 1;
+        public List<VillageEnergy> prefabs = new List<VillageEnergy>();
+
+        public VillageEnergy PickPrefab()
+        {
+            VillageEnergy selected = null;
+            int valid = 0;
+            foreach (VillageEnergy prefab in prefabs)
+                if (prefab != null && Random.Range(0, ++valid) == 0)
+                    selected = prefab;
+            return selected;
+        }
+    }
+
     [SerializeField] private List<BloodEntry> baseBloodEntries = new List<BloodEntry>();
     [SerializeField] private List<SpecialBloodGroup> specialBloodGroups = new List<SpecialBloodGroup>();
+    [SerializeField] private List<EnergyLevel> energyByLevel = new List<EnergyLevel>();
 
     private readonly Dictionary<string, int> activeCounts = new Dictionary<string, int>();
+
+    public EnergyLevel GetEnergyLevel(int level)
+    {
+        foreach (EnergyLevel entry in energyByLevel)
+            if (entry != null && entry.villageLevel == level)
+                return entry;
+        return null;
+    }
 
     public int GetMaxActiveCustomerCount()
     {

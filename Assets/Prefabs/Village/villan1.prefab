@@ -13,7 +13,7 @@ GameObject:
   - component: {fileID: 1815816670186681709}
   - component: {fileID: 7074101595922495480}
   - component: {fileID: 6364836763519986154}
-  - component: {fileID: 3653216537605901973}
+  - component: {fileID: 2783854992183982618}
   m_Layer: 0
   m_Name: villan1
   m_TagString: Untagged
@@ -83,7 +83,7 @@ SpriteRenderer:
   m_SortingLayerID: 0
   m_SortingLayer: 0
   m_SortingOrder: 60
-  m_Sprite: {fileID: 7689950825513120463, guid: 777e8aaa6e4374eff9aa24b08aa96b97, type: 3}
+  m_Sprite: {fileID: 220850346035318283, guid: 777e8aaa6e4374eff9aa24b08aa96b97, type: 3}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_FlipX: 0
   m_FlipY: 0
@@ -161,8 +161,8 @@ Animator:
   m_AllowConstantClipSamplingOptimization: 1
   m_KeepAnimatorStateOnDisable: 0
   m_WriteDefaultValuesOnDisable: 0
---- !u!70 &3653216537605901973
-CapsuleCollider2D:
+--- !u!60 &2783854992183982618
+PolygonCollider2D:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
@@ -195,6 +195,27 @@ CapsuleCollider2D:
   m_UsedByEffector: 0
   m_CompositeOperation: 0
   m_CompositeOrder: 0
-  m_Offset: {x: 0.104917854, y: -0.27377415}
-  m_Size: {x: 1.4283458, y: 0.66456103}
-  m_Direction: 1
+  m_Offset: {x: 0, y: 0}
+  m_SpriteTilingProperty:
+    border: {x: 0, y: 0, z: 0, w: 0}
+    pivot: {x: 0.5, y: 0.22}
+    oldSize: {x: 1.5894737, y: 1.3210527}
+    newSize: {x: 1.7526315, y: 1.2368422}
+    adaptiveTilingThreshold: 0.5
+    drawMode: 0
+    adaptiveTiling: 0
+  m_AutoTiling: 0
+  m_Points:
+    m_Paths:
+    - - {x: -0.5097387, y: -0.57415277}
+      - {x: -0.5904291, y: -0.09201512}
+      - {x: -0.49756795, y: 0.25187218}
+      - {x: -0.61345464, y: 0.6077796}
+      - {x: -0.47110927, y: 0.8397533}
+      - {x: -0.066530064, y: 1.028758}
+      - {x: 0.5949002, y: 0.91447747}
+      - {x: 0.7578946, y: 0.56044877}
+      - {x: 0.5940305, y: -0.02207455}
+      - {x: 0.5941945, y: -0.52574426}
+      - {x: -0.5717165, y: -0.5431641}
+  m_UseDelaunayMesh: 0

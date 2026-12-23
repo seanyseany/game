@@ -21,6 +21,8 @@ public sealed partial class Sniper
     }
 
     [Header("Sniper Levels")]
+    [SerializeField, Tooltip("레벨 1~3 버튼의 중심 위치입니다. 비워두면 Sniper lev pos를 찾습니다.")]
+    private Transform sniperLevPos;
     [SerializeField] private Tier level1 = new Tier(1, 0, 4f);
     [SerializeField] private Tier level2 = new Tier(2, 30, 6f);
     [SerializeField] private Tier level3 = new Tier(3, 60, 8f);
@@ -37,10 +39,34 @@ public sealed partial class Sniper
     private void ShowSelector()
     {
         if (selector == null) BuildSelector();
+        if (sniperLevPos == null) sniperLevPos = FindLevelPosition();
+        PositionSelector();
         selector.gameObject.SetActive(true);
         village = VillageManagement.EnsureInstance();
         village.SaveDataChanged += RefreshChoices;
         RefreshChoices(village.SaveData);
+    }
+
+    private Transform FindLevelPosition()
+    {
+        const string markerName = "Sniper lev pos";
+        foreach (Transform candidate in transform.root.GetComponentsInChildren<Transform>(true))
+            if (candidate.name == markerName) return candidate;
+        return GameObject.Find(markerName)?.transform;
+    }
+
+    private void PositionSelector()
+    {
+        // Keep buttons under the sniper input surface, even if the marker is elsewhere on the canvas.
+        if (sniperLevPos == null)
+        {
+            var fallback = new Vector2(0f, 84f);
+            if (selector.anchoredPosition != fallback) selector.anchoredPosition = fallback;
+            return;
+        }
+        Vector3 local = transform.InverseTransformPoint(sniperLevPos.position);
+        local.z = 0f;
+        if (selector.localPosition != local) selector.localPosition = local;
     }
 
     private void HideSelector()
@@ -93,7 +119,6 @@ public sealed partial class Sniper
         selector = new GameObject("Sniper Levels", typeof(RectTransform)).GetComponent<RectTransform>();
         selector.SetParent(transform, false);
         selector.anchorMin = selector.anchorMax = new Vector2(0.5f, 0f);
-        selector.anchoredPosition = new Vector2(0f, 84f);
         selector.sizeDelta = new Vector2(580f, 88f);
         for (int i = 0; i < choices.Length; i++)
         {

@@ -294,6 +294,7 @@ public sealed class MutantTrigger : MonoBehaviour
         UpdateTargets();
         if (!HasRevealedMutant) return false;
         int before = targets.Count;
+        bool hitMutant = false;
 
         for (int i = targets.Count - 1; i >= 0; i--)
         {
@@ -304,7 +305,10 @@ public sealed class MutantTrigger : MonoBehaviour
                 // The grounded capsule senses the aim even when the shot can pass below the mutant.
                 if (hit == null || hit != target.customer.ShotCollider) continue;
                 Vector3 position = hit.transform.position;
-                if (target.customer.TryDestroyMutant(ref target.hitCount))
+                int previousHits = target.hitCount;
+                bool killed = target.customer.TryDestroyMutant(ref target.hitCount);
+                hitMutant |= target.hitCount != previousHits;
+                if (killed)
                 {
                     targets.RemoveAt(i);
                     int score = activeWave.RecordKill(bonusVillageScore, out bool clearedInTime);
@@ -318,7 +322,7 @@ public sealed class MutantTrigger : MonoBehaviour
         }
 
         if (targets.Count != before) Changed?.Invoke();
-        return true;
+        return hitMutant;
     }
 
     private void ShowKillFeedback(Vector3 position, int score, int defeatedCount)

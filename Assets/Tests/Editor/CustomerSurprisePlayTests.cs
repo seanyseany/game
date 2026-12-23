@@ -319,67 +319,43 @@ public sealed class CustomerSurprisePlayTests
     }
 
     [UnityTest]
-    public IEnumerator HitUsesOwnPrefabAndLifetimeWithoutReplacingTownHallSatisfaction()
+    public IEnumerator SurpriseDoesNotSpawnAPopupOrReplaceTownHallSatisfaction()
     {
         VillageManagement village = VillageManagement.EnsureInstance();
         Set(village, "autoSaveOnChange", false);
         long scoreBefore = village.VillageScore;
         var hall = new GameObject("Hall").AddComponent<VillageTownHall>();
         hall.GetComponent<BoxCollider2D>().enabled = false;
-        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Arcade/Feedback/BloodCustomer.prefab");
-        Assert.IsNotNull(prefab);
         Set(hall, "customerEmojiPrefab", AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Arcade/Feedback/Emoji Happy.prefab"));
-        var root = new GameObject("Customer", typeof(SpriteRenderer), typeof(BoxCollider2D));
-        var customer = root.AddComponent<CustomerBlood>();
-        var texture = new Texture2D(2, 2);
-        Sprite walking = Sprite.Create(texture, new Rect(0, 0, 2, 2), Vector2.one * 0.5f);
-        Set(customer, "walkingSprite", walking);
-        root.GetComponent<SpriteRenderer>().sprite = walking;
-        root.GetComponent<BoxCollider2D>().size = Vector2.one;
-        yield return WaitForGameSeconds(0.05f);
+        var root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Village/Customer0001_0.prefab"));
+        var customer = root.GetComponent<CustomerBlood>();
+        var renderer = root.GetComponent<SpriteRenderer>();
+        Sprite walking = renderer.sprite;
+        Sprite surprise = Get<Sprite>(customer, "surpriseSprite");
+        Assert.IsNotNull(surprise);
         hall.ShowCustomerSatisfaction(customer);
         GameObject satisfaction = Get<GameObject>(customer, "satisfactionEmojiInstance");
-        Hit(customer);
-        Assert.IsNull(Get<GameObject>(customer, "clickEmojiInstance"), "The town hall prefab must not be used for hit feedback.");
-        Assert.IsNull(Get<Coroutine>(customer, "surpriseRoutine"));
-        Set(customer, "clickEmojiPrefab", prefab);
+        Assert.IsNotNull(satisfaction);
+        var popups = Object.FindObjectsByType<ArcadePopup>(FindObjectsSortMode.None);
 
-        Set(customer, "purchaseSequenceRunning", true);
         Hit(customer);
-        GameObject first = Get<GameObject>(customer, "clickEmojiInstance");
-        Assert.IsNotNull(first, "Deciding to buy must not block the hit emoji.");
-        Set(customer, "purchaseSequenceRunning", false);
-        Assert.AreEqual(customer.transform.position, first.transform.position);
-        Assert.AreSame(walking, root.GetComponent<SpriteRenderer>().sprite, "An unassigned surprise sprite must not hide the customer.");
-        ArcadePopup popup = first.GetComponent<ArcadePopup>();
-        Assert.AreEqual(0.1f, Get<float>(popup, "growDuration"));
-        Assert.AreEqual(0.1f, Get<float>(popup, "holdDuration"));
-        Assert.AreEqual(0.1f, Get<float>(popup, "disappearDuration"));
-        yield return WaitForGameSeconds(0.05f);
-        Assert.Greater(first.transform.localScale.sqrMagnitude, 0f, "The grow animation must begin on the first rendered frames.");
-        Hit(customer);
-        GameObject second = Get<GameObject>(customer, "clickEmojiInstance");
-        Assert.AreNotSame(first, second);
-        Assert.IsFalse(first.activeSelf);
-        yield return WaitForGameSeconds(0.15f);
-        Assert.IsTrue(second != null);
-        yield return WaitForGameSeconds(0.2f);
-        Assert.IsTrue(second == null, "The emoji must disappear after the authored total duration of 0.3 seconds.");
-        Assert.IsNull(Get<GameObject>(customer, "clickEmojiInstance"));
-        Assert.AreSame(satisfaction, Get<GameObject>(customer, "satisfactionEmojiInstance"), "A hit must not replace or shorten the satisfaction emoji.");
-        Assert.IsTrue(satisfaction != null);
+        Assert.AreSame(surprise, renderer.sprite);
+        CollectionAssert.AreEquivalent(popups, Object.FindObjectsByType<ArcadePopup>(FindObjectsSortMode.None));
+        yield return WaitForGameSeconds(SurpriseDuration + 0.05f);
+        Assert.AreSame(walking, renderer.sprite);
+        Assert.AreSame(satisfaction, Get<GameObject>(customer, "satisfactionEmojiInstance"));
         Assert.AreEqual(1f, satisfaction.GetComponentInChildren<SpriteRenderer>().color.a);
-        Assert.AreEqual(scoreBefore, village.VillageScore, "Hit feedback must not award village score.");
+        Assert.AreEqual(scoreBefore, village.VillageScore);
+
+        Set(customer, "surpriseSprite", null);
         Hit(customer);
-        GameObject pooledEmoji = Get<GameObject>(customer, "clickEmojiInstance");
+        Assert.IsNull(Get<Coroutine>(customer, "surpriseRoutine"));
+        Assert.AreSame(walking, renderer.sprite);
         root.SetActive(false);
-        Assert.IsFalse(pooledEmoji.activeSelf);
         Assert.IsFalse(satisfaction.activeSelf);
         root.SetActive(true);
-        Assert.IsNull(Get<GameObject>(customer, "clickEmojiInstance"));
         Assert.IsNull(Get<GameObject>(customer, "satisfactionEmojiInstance"));
-        Object.Destroy(root); Object.Destroy(walking); Object.Destroy(texture);
-        yield return null;
+        Object.Destroy(root);
     }
 
     private static void Set(object target, string field, object value) => target.GetType().GetField(field, Private).SetValue(target, value);

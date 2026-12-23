@@ -52,6 +52,39 @@ public sealed class StageBackgroundTests
     }
 
     [UnityTest]
+    public IEnumerator FirstBackgroundChangeFavorsElementZeroOnlyUntilTheFirstSwap()
+    {
+        var third = new GameObject("Third background");
+        manager.backgroundPrefabs = new[] { second, third };
+        manager.ResetState();
+        for (int run = 0; run < 2; run++)
+        {
+            int preferred = 0;
+            Random.InitState(107);
+            for (int i = 0; i < 10000; i++)
+            {
+                var next = (GameObject)Call("SelectNextBackground");
+                if (next == second) preferred++;
+                else Assert.AreSame(third, next);
+            }
+            Assert.That(preferred, Is.InRange(8800, 9200));
+
+            // Keep Element 0 eligible on the next roll by showing Element 1 first.
+            typeof(StageManager).GetMethod("ShowBackground", Private).Invoke(manager, new object[] { third });
+            preferred = 0;
+            for (int i = 0; i < 10000; i++)
+            {
+                var next = (GameObject)Call("SelectNextBackground");
+                if (next == second) preferred++;
+                else Assert.AreSame(first, next);
+            }
+            Assert.That(preferred, Is.InRange(4700, 5300));
+            manager.ResetState();
+        }
+        yield return null;
+    }
+
+    [UnityTest]
     public IEnumerator Stage1RollsOnceAtItsEndAndOnlySuccessfulRollsScheduleStage3()
     {
         int successes = 0;
@@ -70,7 +103,7 @@ public sealed class StageBackgroundTests
             if (expectedChange)
             {
                 successes++;
-                Assert.That(target, Is.InRange(5, 12));
+                Assert.That(target, Is.InRange(5, 9));
             }
 
             for (int count = 1; count <= 14; count++)
@@ -285,16 +318,16 @@ public sealed class StageBackgroundTests
     }
 
     [UnityTest]
-    public IEnumerator BossAlwaysChangesBackgroundAndMixedStageIntervalsGrowByThree()
+    public IEnumerator BossAlwaysChangesBackgroundAndMixedStageMinimumGrowsByOne()
     {
         Call("ResumeAfterBoss");
         Assert.AreEqual(1, Get<int>("pendingBackgroundChanges"));
         Assert.AreEqual(1, Get<int>("stage4NormalPhaseSpawnCount"), "The first resumed normal phase counts.");
         for (int cycle = 0; cycle < 8; cycle++)
         {
-            int minimum = 12 + cycle * 3;
+            int minimum = 8 + cycle;
             int target = Get<int>("stage4BackgroundChangeAt");
-            Assert.That(target, Is.InRange(minimum, minimum + 3));
+            Assert.That(target, Is.InRange(minimum, minimum + (cycle == 0 ? 3 : 1)));
             int spawned = Get<int>("stage4NormalPhaseSpawnCount");
             for (int i = spawned; i < target - 1; i++) manager.OnPhasePassed();
             Assert.AreEqual(cycle + 1, Get<int>("pendingBackgroundChanges"));

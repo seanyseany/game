@@ -139,7 +139,7 @@ public partial class StageManager : MonoBehaviour
     [FormerlySerializedAs("background1Prefab")]
     [Tooltip("시작 배경. 씬 오브젝트 또는 프리팹을 등록합니다.")]
     public GameObject backgroundPrefab;
-    [Tooltip("시작 배경 외에 교체할 배경들을 등록합니다. 시작 배경은 자동으로 후보에 포함되며 현재 배경은 제외합니다.")]
+    [Tooltip("첫 전환에서 다른 후보가 있으면 Element 0을 90% 확률로 선택합니다. 이후에는 시작 배경을 포함해 현재 배경을 제외한 후보를 균등하게 선택합니다.")]
     public GameObject[] backgroundPrefabs;
     [Tooltip("스테이지 1 종료 시 배경 전환 확률. 0 = 0%, 0.5 = 50%, 1 = 100%")]
     [Range(0f, 1f)] public float stage1BackgroundChangeChance = 0.5f;
@@ -154,6 +154,7 @@ public partial class StageManager : MonoBehaviour
     private readonly List<GameObject> backgroundSources = new List<GameObject>();
     private readonly Dictionary<GameObject, GameObject> backgroundInstances = new Dictionary<GameObject, GameObject>();
     private GameObject currentBackgroundSource;
+    private bool hasChangedBackground;
     private GameObject preBackgroundInstance;
     private Transform preBackgroundCenter;
     private GameObject preBackgroundNextSource;
@@ -939,8 +940,8 @@ public partial class StageManager : MonoBehaviour
         spawnPaused = false;
 
         stage4NormalPhaseSpawnCount = 0;
-        stage4BackgroundIntervalMin = 12;
-        stage4BackgroundChangeAt = Random.Range(12, 16);
+        stage4BackgroundIntervalMin = 8;
+        stage4BackgroundChangeAt = Random.Range(8, 12);
         RequestBackgroundChange();
         RequestStagePrewarm(PostBossMixedStage);
         SpawnPhase();
@@ -1002,6 +1003,7 @@ public partial class StageManager : MonoBehaviour
                 source.SetActive(false);
 
         currentBackgroundSource = null;
+        hasChangedBackground = false;
         if (backgroundSources.Count > 0)
             ShowBackground(backgroundSources[0]);
     }
@@ -1016,7 +1018,7 @@ public partial class StageManager : MonoBehaviour
         float chance = Mathf.Clamp01(stage1BackgroundChangeChance);
         stage1BackgroundChangeTriggered = chance > 0f && (chance >= 1f || Random.value < chance) && RequestBackgroundChange();
         if (stage1BackgroundChangeTriggered)
-            stage3BackgroundChangeAt = Random.Range(5, 13);
+            stage3BackgroundChangeAt = Random.Range(5, 10);
     }
 
     private void HandleBackgroundPhaseSpawn(int stage, GameObject prefab)
@@ -1044,8 +1046,8 @@ public partial class StageManager : MonoBehaviour
             {
                 RequestBackgroundChange();
                 stage4NormalPhaseSpawnCount = 0;
-                stage4BackgroundIntervalMin += 3;
-                stage4BackgroundChangeAt = Random.Range(stage4BackgroundIntervalMin, stage4BackgroundIntervalMin + 4);
+                stage4BackgroundIntervalMin += 1;
+                stage4BackgroundChangeAt = Random.Range(stage4BackgroundIntervalMin, stage4BackgroundIntervalMin + 2);
             }
         }
     }
@@ -1082,6 +1084,26 @@ public partial class StageManager : MonoBehaviour
         return true;
     }
 
+    private GameObject SelectNextBackground()
+    {
+        var candidates = new List<GameObject>();
+        foreach (GameObject source in backgroundSources)
+            if (source != null && source != currentBackgroundSource)
+                candidates.Add(source);
+
+        if (candidates.Count == 0)
+            return null;
+
+        // Remove Element 0 from the remaining 10% so it cannot be drawn twice.
+        if (!hasChangedBackground && candidates.Count > 1 && backgroundPrefabs != null &&
+            backgroundPrefabs.Length > 0 && candidates.Remove(backgroundPrefabs[0]))
+        {
+            if (Random.value < 0.9f)
+                return backgroundPrefabs[0];
+        }
+        return candidates[Random.Range(0, candidates.Count)];
+    }
+
     private IEnumerator CoChangeBackgrounds()
     {
         // Always yield once so an immediate transition keeps a valid coroutine handle.
@@ -1095,14 +1117,10 @@ public partial class StageManager : MonoBehaviour
                 break;
 
             pendingBackgroundChanges--;
-            var candidates = new List<GameObject>();
-            foreach (GameObject source in backgroundSources)
-                if (source != null && source != currentBackgroundSource)
-                    candidates.Add(source);
-            if (candidates.Count == 0)
+            GameObject next = SelectNextBackground();
+            if (next == null)
                 continue;
 
-            GameObject next = candidates[Random.Range(0, candidates.Count)];
             if (preBackgroundPrefab != null)
             {
                 if (preBackgroundPoint != null && preBackgroundPoint2 != null)
@@ -1155,6 +1173,8 @@ public partial class StageManager : MonoBehaviour
             backgroundInstances.TryGetValue(currentBackgroundSource, out GameObject previous) && previous != null)
             previous.SetActive(false);
 
+        if (currentBackgroundSource != null)
+            hasChangedBackground = true;
         currentBackgroundSource = source;
         instance.SetActive(true);
     }

@@ -4,6 +4,7 @@ public abstract class ShopSectionUI : MonoBehaviour
 {
     internal abstract void RefreshShopCatalog();
     internal abstract int ShopItemCount { get; }
+    internal abstract int ResolveShopIndex(int slot, GameObject source);
     internal abstract ShopItem GetShopItem(int index);
     internal abstract void BuyShopItem(int index);
 
@@ -17,16 +18,16 @@ public abstract class ShopSectionUI : MonoBehaviour
 internal readonly struct ShopItem
 {
     internal readonly string Title;
-    internal readonly string Status;
-    internal readonly string Prices;
+    internal readonly string Details;
+    internal readonly string Price;
     internal readonly Sprite Sprite;
     internal readonly bool CanBuy;
 
-    internal ShopItem(string title, string status, string prices, Sprite sprite, bool canBuy)
+    internal ShopItem(string title, string status, string price, Sprite sprite, bool canBuy)
     {
         Title = title;
-        Status = status;
-        Prices = prices;
+        Details = string.IsNullOrEmpty(price) ? status : status + "\n" + price;
+        Price = price;
         Sprite = sprite;
         CanBuy = canBuy;
     }

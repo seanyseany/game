@@ -1320,7 +1320,7 @@ SpriteRenderer:
   m_SortingLayerID: 0
   m_SortingLayer: 0
   m_SortingOrder: 1001
-  m_Sprite: {fileID: -6770489392552346194, guid: d72b30b2a688441e7a18279dae3a861d, type: 3}
+  m_Sprite: {fileID: 785602851244391256, guid: d72b30b2a688441e7a18279dae3a861d, type: 3}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_FlipX: 0
   m_FlipY: 0
@@ -4153,7 +4153,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
   m_LocalPosition: {x: 0, y: 1, z: 0}
-  m_LocalScale: {x: 0.25, y: 0.25, z: 1}
+  m_LocalScale: {x: 0.125, y: 0.125, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 1834263981567529451}
@@ -4193,7 +4193,7 @@ BoxCollider2D:
   m_UsedByEffector: 0
   m_CompositeOperation: 0
   m_CompositeOrder: 0
-  m_Offset: {x: 0, y: 0}
+  m_Offset: {x: 0.14445877, y: 0.1926117}
   m_SpriteTilingProperty:
     border: {x: 0, y: 0, z: 0, w: 0}
     pivot: {x: 0.5, y: 0.5}
@@ -4203,7 +4203,7 @@ BoxCollider2D:
     drawMode: 0
     adaptiveTiling: 0
   m_AutoTiling: 0
-  m_Size: {x: 3.529849, y: 3.5738134}
+  m_Size: {x: 11.523214, y: 11.278263}
   m_EdgeRadius: 0
 --- !u!114 &8600000000000100000
 MonoBehaviour:
@@ -4225,6 +4225,11 @@ MonoBehaviour:
   endSpeed: 5
   bulletSprite: {fileID: -7236126508847000549, guid: d72b30b2a688441e7a18279dae3a861d, type: 3}
   bulletShrinkSpeed: 7
+  sniperBulletDestroySprites:
+  - {fileID: -1847970492954150383, guid: d72b30b2a688441e7a18279dae3a861d, type: 3}
+  - {fileID: -4322825829851054962, guid: d72b30b2a688441e7a18279dae3a861d, type: 3}
+  - {fileID: 8676562349427431134, guid: d72b30b2a688441e7a18279dae3a861d, type: 3}
+  sniperBulletDestroyFrameSeconds: 0.07
   rotationInterval: 2.5
   rotationSpeed: 540
   steadySpeed: 0.65
@@ -4687,7 +4692,7 @@ SpriteRenderer:
   m_SortingLayerID: 0
   m_SortingLayer: 0
   m_SortingOrder: 1001
-  m_Sprite: {fileID: -111211519382026784, guid: d72b30b2a688441e7a18279dae3a861d, type: 3}
+  m_Sprite: {fileID: -4502810999942979977, guid: d72b30b2a688441e7a18279dae3a861d, type: 3}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_FlipX: 0
   m_FlipY: 0
@@ -4777,7 +4782,7 @@ SpriteRenderer:
   m_SortingLayerID: 0
   m_SortingLayer: 0
   m_SortingOrder: 1001
-  m_Sprite: {fileID: -1847970492954150383, guid: d72b30b2a688441e7a18279dae3a861d, type: 3}
+  m_Sprite: {fileID: -4560426591142810704, guid: d72b30b2a688441e7a18279dae3a861d, type: 3}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_FlipX: 0
   m_FlipY: 0

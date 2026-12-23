@@ -18,6 +18,195 @@ public sealed class TycoonPointerPlayTests
         if (Application.isPlaying) yield return new ExitPlayMode();
         if (System.IO.File.Exists(BoxSaveTestPath)) System.IO.File.Delete(BoxSaveTestPath);
     }
+    private static IEnumerator OpenVillageShop()
+    {
+        var root = new GameObject("Test village");
+        root.SetActive(false);
+        var template = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/VillageManagement.prefab");
+        var village = Object.Instantiate(template, root.transform).GetComponent<VillageManagement>();
+        Set(village, "loaded", true);
+        Set(village, "autoSaveOnChange", false);
+        village.transform.SetParent(null);
+        yield return UnityEditor.SceneManagement.EditorSceneManager.LoadSceneInPlayMode("Assets/Scenes/Village.unity",
+            new LoadSceneParameters(LoadSceneMode.Single));
+        village.SetCurrentOxygen(100);
+        Object.FindFirstObjectByType<Shop>().OpenShop();
+    }
+
+    [UnityTest]
+    public IEnumerator ShopShowsBuildingAndOilPrefabsWithoutRunningTheirGameplay()
+    {
+        yield return new EnterPlayMode();
+        yield return OpenVillageShop();
+        var panel = Object.FindFirstObjectByType<VillageShopPanel>();
+        var settings = new SerializedObject(panel);
+        var anchor = (SpriteRenderer)settings.FindProperty("showcase").objectReferenceValue;
+        // Clear one preview on the panel instance to exercise the automatic sprite fallback.
+        foreach (int category in new[] { 0, 2 })
+        {
+            settings.Update();
+            var items = settings.FindProperty("categories").GetArrayElementAtIndex(category).FindPropertyRelative("items");
+            var first = items.GetArrayElementAtIndex(0);
+            first.FindPropertyRelative("showcasePrefab").objectReferenceValue =
+                first.FindPropertyRelative("informationPrefab").objectReferenceValue;
+            items.GetArrayElementAtIndex(1).FindPropertyRelative("showcasePrefab").objectReferenceValue = null;
+            settings.ApplyModifiedPropertiesWithoutUndo();
+            Call(panel, "SelectCategory", category);
+            yield return null;
+            yield return null;
+            Assert.IsNull(anchor.sprite);
+            var preview = anchor.transform.GetChild(0);
+            Assert.IsTrue(preview.gameObject.activeInHierarchy);
+            Assert.Greater(preview.GetComponentsInChildren<SpriteRenderer>().Length, 1);
+            Assert.IsNull(preview.GetComponentInChildren<Building>());
+            Assert.IsNull(preview.GetComponentInChildren<Oxygen>());
+            foreach (var collider in preview.GetComponentsInChildren<Collider2D>()) Assert.IsFalse(collider.enabled);
+            Call(panel, "RefreshSelectedItem");
+            Assert.AreSame(preview, anchor.transform.GetChild(0));
+            Call(panel, "SelectRow", 1);
+            Assert.IsNotNull(anchor.sprite);
+            yield return null;
+            Assert.AreEqual(0, anchor.transform.childCount);
+        }
+        Call(panel, "SelectRow", 0);
+        Shop.CloseAllShops();
+        yield return null;
+        Assert.AreEqual(0, anchor.transform.childCount);
+    }
+
+    [UnityTest]
+    public IEnumerator ShopPairsAuthoredPreviewsWithCatalogDetailsAndPurchase()
+    {
+        yield return new EnterPlayMode();
+        yield return OpenVillageShop();
+        var village = VillageManagement.Instance;
+        var panel = Object.FindFirstObjectByType<VillageShopPanel>();
+        var settings = new SerializedObject(panel);
+        var anchor = (SpriteRenderer)settings.FindProperty("showcase").objectReferenceValue;
+        var details = panel.GetComponentInChildren<VillageShopItemInfo>().GetComponentInChildren<UnityEngine.UI.Text>();
+        var scroll = panel.GetComponentInChildren<UnityEngine.UI.ScrollRect>();
+        string[][] titles = {
+            new[] { "Fruit", "Fish", "Pharmacy", "Icecream", "ChickenTruck", "Bread", "Coffee", "Lift", "hotSpring", "hotel" },
+            new[] { "Player 1", "Player 2", "Player 3", "Player 4", "Player 5" },
+            new[] { "Oil", "Oil", "Oil", "Oil" },
+            new[] { "TURRET1 1", "TURRET1 2", "TURRET1 3" }
+        };
+        for (int category = 0; category < titles.Length; category++)
+        {
+            Call(panel, "SelectCategory", category);
+            yield return null;
+            var items = settings.FindProperty("categories").GetArrayElementAtIndex(category).FindPropertyRelative("items");
+            Assert.AreEqual(titles[category].Length, scroll.content.childCount);
+            for (int i = 0; i < titles[category].Length; i++)
+            {
+                var row = scroll.content.GetChild(i);
+                row.GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+                yield return null;
+                yield return null;
+                var item = items.GetArrayElementAtIndex(i);
+                var source = (GameObject)item.FindPropertyRelative("informationPrefab").objectReferenceValue;
+                var preview = (GameObject)item.FindPropertyRelative("showcasePrefab").objectReferenceValue;
+                Assert.IsNotNull(source);
+                Assert.IsNotNull(preview);
+                Assert.AreEqual(titles[category][i], row.GetComponentInChildren<TMPro.TMP_Text>().text);
+                StringAssert.Contains(titles[category][i], details.text);
+                if (source.TryGetComponent(out Building building))
+                    StringAssert.Contains($"1렙 O2 {building.GetPurchasePriceForLevel(1)}", details.text);
+                else if (source.TryGetComponent(out SpecialBuilding special))
+                    StringAssert.Contains($"O2 {special.SpecialBuildingValue}", details.text);
+                else if (source.TryGetComponent(out Oxygen oil))
+                    StringAssert.Contains($"1렙 O2 {oil.CurrentOxygenPrice}", details.text);
+                else if (source.TryGetComponent(out BaseTurret _))
+                {
+                    var firstTurret = (GameObject)items.GetArrayElementAtIndex(0)
+                        .FindPropertyRelative("informationPrefab").objectReferenceValue;
+                    StringAssert.Contains($"1렙 O2 {firstTurret.GetComponent<BaseTurret>().CurrentOxygenPrice}", details.text);
+                }
+                else if (source.TryGetComponent(out VillageManagement players))
+                {
+                    Assert.IsTrue(players.TryGetArcadePlayer(i + 1, out var player));
+                    if (village.HasPurchasedPlayer(i + 1)) StringAssert.DoesNotContain("O2", details.text);
+                    else StringAssert.Contains($"O2 {player.purchaseOxygenCost}", details.text);
+                }
+                else
+                {
+                    Assert.IsTrue(source.TryGetComponent<Lift>(out _));
+                    var spot = Object.FindFirstObjectByType<LiftSpot>();
+                    int installed = spot.GetActiveLiftCount();
+                    if (installed >= spot.TotalLiftCount) StringAssert.DoesNotContain("O2", details.text);
+                    else StringAssert.Contains($"O2 {spot.GetLiftPrice(installed)}", details.text);
+                }
+                Assert.AreEqual(details.text.IndexOf("O2", System.StringComparison.Ordinal),
+                    details.text.LastIndexOf("O2", System.StringComparison.Ordinal), details.text);
+                Assert.AreEqual(preview.name + "(Clone)", anchor.transform.GetChild(0).GetChild(0).name);
+                Assert.IsTrue(anchor.transform.GetChild(0).gameObject.activeInHierarchy);
+            }
+        }
+        Call(panel, "SelectCategory", 0);
+        int before = village.CurrentOxygen;
+        var fruitSource = (GameObject)settings.FindProperty("categories").GetArrayElementAtIndex(0)
+            .FindPropertyRelative("items").GetArrayElementAtIndex(0).FindPropertyRelative("informationPrefab").objectReferenceValue;
+        Assert.IsNotNull(fruitSource);
+        Assert.IsTrue(fruitSource.TryGetComponent(out Building fruit));
+        Assert.AreEqual("Fruit", fruit.DisplayName);
+        Call(panel, "BuySelectedItem");
+        StringAssert.Contains("Fruit", details.text);
+        StringAssert.Contains($"1렙 O2 {fruit.GetPurchasePriceForLevel(1)}", details.text);
+        StringAssert.DoesNotContain("2렙", details.text);
+        Assert.AreEqual(before, village.CurrentOxygen);
+        Call(panel, "BuySelectedItem");
+        Assert.AreEqual(before - fruit.GetPurchasePriceForLevel(1), village.CurrentOxygen);
+        bool placed = false;
+        foreach (var path in Object.FindObjectsByType<global::Path>(FindObjectsSortMode.None))
+            placed |= path.ActiveConstructionBuildingId == fruit.BuildingId || path.Building?.BuildingId == fruit.BuildingId;
+        Assert.IsTrue(placed, "Purchasing the first row should place Fruit or start its construction.");
+        Assert.IsFalse(panel.gameObject.activeSelf);
+    }
+
+    [UnityTest]
+    public IEnumerator ShopPricesFollowTheNextLevelAndDisappearWhenComplete()
+    {
+        yield return new EnterPlayMode();
+        yield return OpenVillageShop();
+        var village = VillageManagement.Instance;
+        var shop = Object.FindFirstObjectByType<Shop>();
+        var panel = Object.FindFirstObjectByType<VillageShopPanel>();
+        var info = panel.GetComponentInChildren<VillageShopItemInfo>().GetComponentInChildren<UnityEngine.UI.Text>();
+        var fruit = new VillageManagement.BuildingState { buildingId = "fruit", level = 1, isPlaced = true };
+        village.SaveData.buildings.Add(fruit);
+        Call(panel, "RefreshSelectedItem");
+        StringAssert.Contains("2렙 O2", info.text);
+        StringAssert.DoesNotContain("1렙", info.text);
+        fruit.level = 2;
+        fruit.underConstruction = true;
+        Call(panel, "RefreshSelectedItem");
+        StringAssert.Contains("건설 중", info.text);
+        StringAssert.DoesNotContain("O2", info.text);
+        fruit.underConstruction = false;
+        Call(panel, "RefreshSelectedItem");
+        StringAssert.Contains("구매 완료", info.text);
+        StringAssert.DoesNotContain("O2", info.text);
+
+        foreach (int category in new[] { 2, 3 })
+        {
+            int maxLevel = category == 2 ? 2 : 3;
+            Call(panel, "SelectCategory", category);
+            for (int level = 1; level <= maxLevel; level++)
+            {
+                StringAssert.Contains($"{level}렙 O2", info.text);
+                Assert.AreEqual(info.text.IndexOf("O2", System.StringComparison.Ordinal),
+                    info.text.LastIndexOf("O2", System.StringComparison.Ordinal), info.text);
+                Call(panel, "BuySelectedItem");
+                Assert.IsFalse(panel.gameObject.activeSelf, info.text);
+                yield return null;
+                shop.OpenShop();
+                Call(panel, "SelectCategory", category);
+            }
+            StringAssert.Contains("완료", info.text);
+            StringAssert.DoesNotContain("O2", info.text);
+        }
+    }
+
     [UnityTest] public IEnumerator NativeResourceAndBoxesReceivePointerPresses()
     {
         yield return new EnterPlayMode();
