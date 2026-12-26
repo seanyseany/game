@@ -8,7 +8,8 @@ public class ItemBoss : ObstacleMover
     private const float DespawnY = 8f;
     private const int HalfHealthPartCount = 2;
     private const int PrewarmedBosses = 12;
-    private const int PrewarmedDropGroups = 4;
+    internal const int MaxWaveSize = 3;
+    private const int PrewarmedDropGroups = 2 * MaxWaveSize;
 
     [Header("Item Boss Health")]
     [SerializeField] private int[] livesByPlayer = { 4, 4, 4, 4, 4 };
@@ -70,7 +71,9 @@ public class ItemBoss : ObstacleMover
     {
         pool.EnsurePoolSize(PoolKey, gameObject, PrewarmedBosses);
         int partCount = destroyPartsPositions?.Length ?? 0;
-        pool.EnsurePoolSize(PartsPoolKey, destroyPartsPrefab, 2 * (partCount + Mathf.Min(partCount, HalfHealthPartCount)));
+        // A single attack can defeat the whole wave while the half-health effects are still playing.
+        pool.EnsurePoolSize(PartsPoolKey, destroyPartsPrefab,
+            MaxWaveSize * (partCount + Mathf.Min(partCount, HalfHealthPartCount)));
         if (itemPrefabs == null)
             return;
 
@@ -119,10 +122,13 @@ public class ItemBoss : ObstacleMover
         base.Update();
     }
 
-    internal static bool IsOutsideDespawnBounds(Vector3 position) =>
-        position.x < DespawnX || position.y < -DespawnY || position.y > DespawnY;
+    internal static bool IsOutsideVerticalBounds(float y) => y < -DespawnY || y > DespawnY;
 
-    protected override bool ShouldReturnToPool() => IsOutsideDespawnBounds(transform.position);
+    protected override bool ShouldReturnToPool()
+    {
+        Vector3 position = transform.position;
+        return position.x < DespawnX || IsOutsideVerticalBounds(position.y);
+    }
 
     protected override bool ShouldBounceFrom(Collider2D other) =>
         other != null && ((VerticalVelocity < 0f && other.CompareTag("floor")) ||

@@ -483,7 +483,8 @@ public class Building : MonoBehaviour
         if (villageManagement != null && villageScorePerTrade > 0)
             villageManagement.AddVillageScore(villageScorePerTrade);
 
-        if (VillageTownHall.Instance != null) VillageTownHall.Instance.ShowCustomerSatisfaction(customer);
+        if (VillageTownHall.Instance != null)
+            VillageTownHall.Instance.ShowCustomerSatisfaction(customer, villageScorePerTrade);
     }
 
     public void AbortService(CustomerBlood customer)

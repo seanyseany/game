@@ -9,6 +9,7 @@ public class BulletObstacle : MonoBehaviour, IReinitializeOnEnable
 
     [Header("Bullet Damage")]
     [Min(1)] public int bulletHitCount = 1;
+    [SerializeField, Min(0)] private int villageScore = 200;
 
     private int currentHitCount;
     private bool destroyed;
@@ -74,22 +75,18 @@ public class BulletObstacle : MonoBehaviour, IReinitializeOnEnable
         if (currentHitCount < Mathf.Max(1, bulletHitCount))
             return;
 
-        destroyed = true;
-        TriggerDestroy();
+        TriggerDestroySequence();
     }
 
-    public void ForceDestroyImmediate()
+    public void ForceDestroyImmediate() => TriggerDestroySequence();
+
+    public void TriggerDestroySequence(bool awardVillageScore = true)
     {
         if (destroyed || HasTemporarySpawnProtection())
             return;
 
         destroyed = true;
-        TriggerDestroy();
-    }
-
-    public void TriggerDestroySequence()
-    {
-        ForceDestroyImmediate();
+        TriggerDestroy(awardVillageScore);
     }
 
     public void ActivateTemporarySpawnProtection(float duration)
@@ -117,7 +114,7 @@ public class BulletObstacle : MonoBehaviour, IReinitializeOnEnable
             targetAnimator.SetTrigger(HalvedTriggerName);
     }
 
-    private void TriggerDestroy()
+    private void TriggerDestroy(bool awardVillageScore)
     {
         MachineGunLastSpawnNotifier machineGunNotifier = GetComponent<MachineGunLastSpawnNotifier>() ?? GetComponentInParent<MachineGunLastSpawnNotifier>();
         if (machineGunNotifier != null)
@@ -126,7 +123,7 @@ public class BulletObstacle : MonoBehaviour, IReinitializeOnEnable
         Obstacle obstacle = GetComponent<Obstacle>() ?? GetComponentInParent<Obstacle>();
         if (obstacle != null)
         {
-            obstacle.Hit(1);
+            obstacle.TriggerDestroySequence(awardVillageScore);
             return;
         }
 
@@ -140,6 +137,9 @@ public class BulletObstacle : MonoBehaviour, IReinitializeOnEnable
         ObstacleMover obstacleMover = GetComponent<ObstacleMover>() ?? GetComponentInParent<ObstacleMover>();
         if (obstacleMover != null)
         {
+            if (awardVillageScore)
+                GameData.AwardVillageScore(GameData.VillageScoreSource.Obstacle, villageScore, transform.position);
+
             obstacleMover.NotifyDeathStarted();
 
             TriggerDieAnimator();

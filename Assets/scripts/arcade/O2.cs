@@ -1,4 +1,3 @@
-using System.Collections;
 using UnityEngine;
 
 [RequireComponent(typeof(Collider2D))]
@@ -29,7 +28,10 @@ public class O2 : MonoBehaviour, IReinitializable
 
     private SpriteRenderer spriteRenderer;
     private Collider2D hitCollider;
-    private Coroutine collectRoutine;
+    private AnimatorAutoDespawn.Playback playback;
+    private int idleState;
+    private float stallTimeout;
+    private bool inOxygenGroup;
     private bool collected;
     private Color initialColor;
     private Sprite initialSprite;
@@ -40,6 +42,8 @@ public class O2 : MonoBehaviour, IReinitializable
 
     private void Awake()
     {
+        var group = GetComponentInParent<ItemBossDrop>(true);
+        inOxygenGroup = group != null && group.IsOxygenGroup;
         spriteRenderer = GetComponent<SpriteRenderer>();
         hitCollider = GetComponent<Collider2D>();
 
@@ -58,25 +62,14 @@ public class O2 : MonoBehaviour, IReinitializable
 
     private void OnEnable()
     {
-        GameData.OnRageStart += HandleRageStart;
-
-        if (spriteRenderer == null)
-            spriteRenderer = GetComponent<SpriteRenderer>();
-
-        if (hitCollider == null)
-            hitCollider = GetComponent<Collider2D>();
-
+        if (!inOxygenGroup) GameData.OnRageStart += HandleRageStart;
         Reinit();
     }
 
     private void OnDisable()
     {
-        GameData.OnRageStart -= HandleRageStart;
-        if (collectRoutine != null)
-        {
-            StopCoroutine(collectRoutine);
-            collectRoutine = null;
-        }
+        if (!inOxygenGroup) GameData.OnRageStart -= HandleRageStart;
+        if (collected && targetAnimator != null) targetAnimator.enabled = false;
     }
 
     private void OnTriggerEnter2D(Collider2D other)
@@ -96,17 +89,8 @@ public class O2 : MonoBehaviour, IReinitializable
     {
         collected = false;
 
-        if (collectRoutine != null)
-        {
-            StopCoroutine(collectRoutine);
-            collectRoutine = null;
-        }
-
-        if (hitCollider != null)
-        {
-            hitCollider.enabled = true;
-            hitCollider.isTrigger = true;
-        }
+        // The group unlocks its triggers together after the release animation.
+        if (hitCollider != null) hitCollider.enabled = !inOxygenGroup;
 
         RestoreIdleVisualState();
     }
@@ -114,8 +98,13 @@ public class O2 : MonoBehaviour, IReinitializable
     private void LateUpdate()
     {
         if (collected)
+        {
+            if (playback.Finished(targetAnimator, stallTimeout, destroyAnimationClip, idleState))
+                ReturnCollected();
             return;
+        }
 
+        if (inOxygenGroup) return;
         Sprite expectedSprite = GetIdleSprite();
         bool needsRestore =
             (targetAnimator != null && targetAnimator.enabled) ||
@@ -143,24 +132,9 @@ public class O2 : MonoBehaviour, IReinitializable
         }
     }
 
-    private IEnumerator CoCollectAndReturn()
+    private void ReturnCollected()
     {
-        if (targetAnimator != null && targetAnimator.runtimeAnimatorController != null &&
-            !string.IsNullOrEmpty(destroyTriggerName))
-        {
-            targetAnimator.enabled = true;
-            AnimatorAutoDespawn.ResumeIfStalled(targetAnimator);
-            targetAnimator.Rebind();
-            targetAnimator.Update(0f);
-            int idleState = targetAnimator.GetCurrentAnimatorStateInfo(0).fullPathHash;
-            targetAnimator.SetTrigger(destroyTriggerName);
-            yield return AnimatorAutoDespawn.WaitForAnimationToFinish(targetAnimator,
-                GetDestroyAnimationDuration(), destroyAnimationClip, idleState);
-        }
-
-        collectRoutine = null;
-        if (ItemBossDrop.TryReturnReward(this))
-            yield break;
+        if (ItemBossDrop.TryReturnReward(this)) return;
 
         ObjectPool pool = ObjectPool.Instance;
         if (pool == null || !pool.TryReturnActive(gameObject))
@@ -189,10 +163,27 @@ public class O2 : MonoBehaviour, IReinitializable
         if (hitCollider != null)
             hitCollider.enabled = false;
 
-        if (collectRoutine != null)
-            StopCoroutine(collectRoutine);
+        if (targetAnimator == null || targetAnimator.runtimeAnimatorController == null ||
+            string.IsNullOrEmpty(destroyTriggerName))
+        {
+            ReturnCollected();
+            return;
+        }
 
-        collectRoutine = StartCoroutine(CoCollectAndReturn());
+        playback = default;
+        stallTimeout = GetDestroyAnimationDuration();
+        targetAnimator.enabled = true;
+        AnimatorAutoDespawn.ResumeIfStalled(targetAnimator);
+        // Group animators reset on disable and have an authored collection clip.
+        // Let Unity evaluate them together in its normal animation pass.
+        idleState = 0;
+        if (!inOxygenGroup || destroyAnimationClip == null || targetAnimator.keepAnimatorStateOnDisable)
+        {
+            targetAnimator.Rebind();
+            targetAnimator.Update(0f);
+            idleState = targetAnimator.GetCurrentAnimatorStateInfo(0).fullPathHash;
+        }
+        targetAnimator.SetTrigger(destroyTriggerName);
     }
 
     private float GetDestroyAnimationDuration()

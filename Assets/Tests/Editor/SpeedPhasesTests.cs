@@ -2151,9 +2151,8 @@ public sealed class SpeedPhasesTests
         manager.preBackgroundPoint2.position = Vector3.left * 10f;
         manager.ResetState();
         typeof(StageManager).GetField("phaseSpawnCount", Private).SetValue(manager, 13);
-        typeof(StageManager).GetField("stage1BackgroundRollCompleted", Private).SetValue(manager, true);
-        typeof(StageManager).GetField("stage1BackgroundChangeTriggered", Private).SetValue(manager, true);
-        typeof(StageManager).GetField("stage3BackgroundChangeAt", Private).SetValue(manager, 1);
+        manager.changeBackgroundAfterPhases = 4;
+        manager.maxBackgroundChanges = 1;
         Cycles[2] = new List<GameObject> { settings.gameObject };
 
         Call("SpawnPhase");

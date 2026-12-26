@@ -134,6 +134,37 @@ public sealed class SniperSpawnPlayTests
     }
 
     [UnityTest]
+    public IEnumerator SniperHidesStoreAndBoxUntilClosed()
+    {
+        var store = Object.FindFirstObjectByType<Tycoon.Store>().gameObject;
+        var box = Object.FindFirstObjectByType<Tycoon.Box>().gameObject;
+        var shop = Object.FindFirstObjectByType<Shop>().gameObject;
+        icon.onClick.Invoke();
+        yield return null;
+        Assert.IsFalse(store.activeInHierarchy);
+        Assert.IsFalse(box.activeInHierarchy);
+        Assert.IsTrue(shop.activeInHierarchy);
+        Assert.IsTrue(icon.gameObject.activeInHierarchy);
+
+        icon.onClick.Invoke();
+        Assert.IsTrue(store.activeInHierarchy);
+        Assert.IsTrue(box.activeInHierarchy);
+
+        store.SetActive(false);
+        icon.onClick.Invoke();
+        Assert.IsFalse(box.activeInHierarchy);
+        sniper.OnCancel(new BaseEventData(EventSystem.current));
+        Assert.IsFalse(store.activeSelf);
+        Assert.IsTrue(box.activeInHierarchy);
+
+        store.SetActive(true);
+        icon.onClick.Invoke();
+        sniper.enabled = false;
+        Assert.IsTrue(store.activeInHierarchy);
+        Assert.IsTrue(box.activeInHierarchy);
+    }
+
+    [UnityTest]
     public IEnumerator PressingAnotherButtonClosesAimAndLetsTheSamePressReachTheButton()
     {
         icon.onClick.Invoke();
@@ -153,6 +184,8 @@ public sealed class SniperSpawnPlayTests
         Vector2 position = RectTransformUtility.WorldToScreenPoint(Camera.main, rect.TransformPoint(rect.rect.center));
         press.Invoke(runtime, new object[] { position, 1 });
         Assert.IsFalse(surface.raycastTarget);
+        Assert.IsNotNull(Object.FindFirstObjectByType<Tycoon.Store>());
+        Assert.IsNotNull(Object.FindFirstObjectByType<Tycoon.Box>());
         Assert.IsNull(typeof(Sniper).GetField("handle", Private).GetValue(sniper));
         sniper.OnPointerUp(pointer);
 
@@ -163,7 +196,8 @@ public sealed class SniperSpawnPlayTests
         Assert.AreSame(shop.gameObject, ExecuteEvents.ExecuteHierarchy(hits[0].gameObject, shopPress,
             ExecuteEvents.pointerClickHandler));
         Assert.IsNotNull(Object.FindFirstObjectByType<VillageShopPanel>());
-        yield return null;
+        int releaseFrame = Time.frameCount;
+        while (Time.frameCount == releaseFrame) yield return null;
         Assert.IsFalse(Sniper.BlocksVillageInput);
     }
 
@@ -180,6 +214,9 @@ public sealed class SniperSpawnPlayTests
 
     private static Collider2D Hitbox(CustomerBlood customer) =>
         customer.transform.Find("Visual").GetComponent<Collider2D>();
+
+    private static int PrefabKillScore(CustomerBlood mutant) =>
+        new SerializedObject(mutant.SourcePrefab).FindProperty("villageScorePerKill").intValue;
 
     private static ArcadePopup[] AllClearBanners() =>
         System.Array.FindAll(Object.FindObjectsByType<ArcadePopup>(FindObjectsSortMode.None),
@@ -541,13 +578,13 @@ public sealed class SniperSpawnPlayTests
         Check(0);
         yield return WaitForGameSeconds(0.16f);
         Check(1);
-        Assert.Greater(rect.anchoredPosition.x, rest.x);
-        Assert.AreEqual(rest.y, rect.anchoredPosition.y, 0.001f);
+        Assert.AreEqual(rest.x, rect.anchoredPosition.x, 0.001f);
+        Assert.Greater(rect.anchoredPosition.y, rest.y);
         Assert.That(gauge.localScale.x, Is.InRange(0.93f, 1f));
         sniper.enabled = false;
         yield return WaitForGameSeconds(0.12f);
-        Assert.Less(rect.anchoredPosition.x, rest.x);
-        Assert.AreEqual(rest.y, rect.anchoredPosition.y, 0.001f);
+        Assert.AreEqual(rest.x, rect.anchoredPosition.x, 0.001f);
+        Assert.Less(rect.anchoredPosition.y, rest.y);
         yield return WaitForGameSeconds(0.83f);
         Check(6);
         Assert.AreEqual(rest, rect.anchoredPosition);
@@ -615,16 +652,16 @@ public sealed class SniperSpawnPlayTests
         var rest = rect.anchoredPosition;
         yield return WaitForGameSeconds(0.05f);
         Assert.AreEqual(1f, group.alpha);
-        Assert.Less(rect.anchoredPosition.x, rest.x);
-        Assert.AreEqual(rest.y, rect.anchoredPosition.y, 0.001f);
+        Assert.AreEqual(rest.x, rect.anchoredPosition.x, 0.001f);
+        Assert.Less(rect.anchoredPosition.y, rest.y);
         Assert.AreEqual(iconScale, iconRect.localScale);
         firstEntry.count += 10;
         StartCycle(0.1f, 90, eliminationTime: 4.8f);
-        // A short interval reverses the exit without hiding or jumping to the right edge.
+        // A short interval reverses the exit without hiding or jumping to the top edge.
         yield return WaitForGameSeconds(0.2f);
         Assert.AreEqual(1f, group.alpha);
-        Assert.LessOrEqual(rect.anchoredPosition.x, rest.x);
-        Assert.AreEqual(rest.y, rect.anchoredPosition.y, 0.001f);
+        Assert.AreEqual(rest.x, rect.anchoredPosition.x, 0.001f);
+        Assert.LessOrEqual(rect.anchoredPosition.y, rest.y);
         yield return WaitForGameSeconds(2.3f);
         Assert.AreEqual(rest, rect.anchoredPosition);
         Assert.AreEqual(1f, group.alpha);
@@ -662,6 +699,60 @@ public sealed class SniperSpawnPlayTests
         Assert.AreEqual(11, entrance.ActiveMutantCount);
         Assert.AreEqual(capacity - 11, entrance.NormalCustomerCount);
         icon.onClick.Invoke();
+    }
+
+    [UnityTest]
+    public IEnumerator MutantAndBossScoresKeepPointNumPositionAndRotationWhenFacingChanges()
+    {
+        var management = Object.FindFirstObjectByType<CustomerBloodManagement>();
+        management.GetAvailableEntries()[0].count += 20 - management.GetMaxActiveCustomerCount();
+        StartCycle(percent: 10, bossPercent: 50, eliminationTime: 0f);
+        yield return WaitForGameSeconds(2.5f);
+        var mutants = System.Array.FindAll(Object.FindObjectsByType<CustomerBlood>(FindObjectsSortMode.None),
+            customer => customer.IsMutant && Hitbox(customer).enabled);
+        Assert.AreEqual(2, mutants.Length);
+        Assert.AreNotSame(mutants[0].SourcePrefab, mutants[1].SourcePrefab);
+        var fire = typeof(Sniper).GetMethod("TryFire", Private);
+        var face = typeof(CustomerBlood).GetMethod("UpdateFacing", Private);
+        foreach (var mutant in mutants)
+        {
+            face.Invoke(mutant, new object[] { -1f });
+            var marker = mutant.transform.Find("point num");
+            Assert.IsNotNull(marker);
+            marker.localPosition += Vector3.left + Vector3.forward;
+            Vector3 origin = marker.position;
+            var settings = new SerializedObject(mutant);
+            int hits = settings.FindProperty("mutantHitsToKill").intValue;
+            marker.localRotation = Quaternion.Euler(0f, 0f, hits == 1 ? -30f : 15f);
+            Quaternion rotation = marker.rotation;
+            face.Invoke(mutant, new object[] { 1f });
+            Assert.AreNotEqual(origin, marker.position, "The root must actually turn for this test.");
+            Assert.Greater(Quaternion.Angle(rotation, marker.rotation), 170f);
+            var color = hits == 1 ? Color.cyan : new Color(1f, 0f, 1f, 0.5f);
+            int reward = hits == 1 ? 7 : 13;
+            settings.FindProperty("villageScorePerKill").intValue = reward;
+            settings.FindProperty("scoreTextColor").colorValue = color;
+            settings.ApplyModifiedPropertiesWithoutUndo();
+            var shot = new object[] { new[] { Hitbox(mutant) } };
+            for (int i = 1; i < hits; i++)
+            {
+                fire.Invoke(sniper, shot);
+                Assert.IsNull(GameObject.Find("Village Score"));
+            }
+            fire.Invoke(sniper, shot);
+            var label = GameObject.Find("Village Score").GetComponent<TMPro.TextMeshPro>();
+            Assert.AreEqual($"+{reward}", label.text);
+            Assert.Less(Vector3.Distance(origin, label.transform.position), 0.001f);
+            Assert.Less(Quaternion.Angle(rotation, label.transform.rotation), 0.01f);
+            Assert.AreEqual(color, label.color);
+            marker.localPosition += Vector3.right;
+            marker.localRotation = Quaternion.identity;
+            yield return WaitForGameSeconds(0.15f);
+            Assert.Less(Vector3.Distance(origin, label.transform.position), 0.001f);
+            Assert.Less(Quaternion.Angle(rotation, label.transform.rotation), 0.01f);
+            yield return WaitForGameSeconds(1f);
+            Assert.IsTrue(label == null);
+        }
     }
 
     [UnityTest]
@@ -721,8 +812,13 @@ public sealed class SniperSpawnPlayTests
         Assert.AreEqual(2, trigger.MutantsRemaining);
         yield return WaitForGameSeconds(0.2f);
         var first = new List<Collider2D>();
+        int expected = new SerializedObject(trigger).FindProperty("bonusVillageScore").intValue;
         foreach (var customer in Object.FindObjectsByType<CustomerBlood>(FindObjectsSortMode.None))
-            if (customer.IsMutant) first.Add(Hitbox(customer));
+        {
+            if (!customer.IsMutant) continue;
+            first.Add(Hitbox(customer));
+            expected += PrefabKillScore(customer);
+        }
         Assert.AreEqual(3, first.Count);
         StartCycle(0.5f, 30);
         yield return WaitForGameSeconds(0.4f);
@@ -735,19 +831,19 @@ public sealed class SniperSpawnPlayTests
         long before = VillageManagement.Instance.VillageScore;
         var fire = typeof(Sniper).GetMethod("TryFire", Private);
         fire.Invoke(sniper, new object[] { first });
-        Assert.AreEqual(before + 30, VillageManagement.Instance.VillageScore);
+        Assert.AreEqual(before + expected, VillageManagement.Instance.VillageScore);
         fire.Invoke(sniper, new object[] { first });
-        Assert.AreEqual(before + 30, VillageManagement.Instance.VillageScore);
+        Assert.AreEqual(before + expected, VillageManagement.Instance.VillageScore);
         Assert.IsFalse(sniper.CanSnipe);
         Assert.AreEqual(1, AllClearBanners().Length);
         yield return WaitForGameSeconds(0.08f);
-        Assert.Less(rect.anchoredPosition.x, rest.x);
-        Assert.AreEqual(rest.y, rect.anchoredPosition.y, 0.001f);
+        Assert.AreEqual(rest.x, rect.anchoredPosition.x, 0.001f);
+        Assert.Less(rect.anchoredPosition.y, rest.y);
         Assert.AreEqual(1f, group.alpha);
         Assert.AreEqual(beforeExit, gauge.localScale.x);
         yield return WaitForGameSeconds(0.1f);
-        Assert.Greater(rect.anchoredPosition.x, rest.x);
-        Assert.AreEqual(rest.y, rect.anchoredPosition.y, 0.001f);
+        Assert.AreEqual(rest.x, rect.anchoredPosition.x, 0.001f);
+        Assert.Greater(rect.anchoredPosition.y, rest.y);
         Assert.AreEqual(1f, group.alpha);
         yield return WaitForGameSeconds(0.16f);
         Assert.AreEqual(0f, group.alpha);
@@ -764,10 +860,12 @@ public sealed class SniperSpawnPlayTests
     public IEnumerator SniperHasNoCounterAndKeepsIconClicksSeparateFromDragging()
     {
         Assert.IsNull(sniper.GetComponentInChildren<MutantTrigger>(true));
-        var reticle = icon.transform.Find("Reticle").GetComponentsInChildren<Image>();
-        Assert.IsNotEmpty(reticle);
-        foreach (var part in reticle)
+        // The scene uses a single icon sprite. Only the button itself should capture taps.
+        Assert.IsNotNull(icon.image.sprite);
+        Assert.IsTrue(icon.image.raycastTarget);
+        foreach (var part in icon.GetComponentsInChildren<Image>())
         {
+            if (part == icon.image) continue;
             Assert.IsNotNull(part.sprite, part.name);
             Assert.IsFalse(part.raycastTarget, part.name);
         }
@@ -786,13 +884,130 @@ public sealed class SniperSpawnPlayTests
         yield return null;
         var labels = sniper.GetComponentsInChildren<TMPro.TMP_Text>(true);
         Assert.AreEqual(3, labels.Length);
-        foreach (var label in labels)
-            Assert.IsTrue(label.transform.IsChildOf(sniper.transform.Find("Sniper Levels")));
+        var collection = sniper.transform.Find("Sniper lev pos/sniper collection");
+        Assert.IsNotNull(collection);
+        Assert.AreEqual(Vector3.zero, collection.localPosition);
+        for (int level = 1; level <= 3; level++)
+        {
+            var item = collection.Find($"sniper {level}");
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>($"Assets/Prefabs/UI/sniper {level}.prefab");
+            Assert.AreSame(prefab.GetComponent<SpriteRenderer>().sprite, item.GetComponent<SpriteRenderer>().sprite);
+            var marker = item.Find("txt pos");
+            var label = marker.GetComponentInChildren<TMPro.TMP_Text>(true);
+            Assert.AreEqual(marker.position, label.transform.position);
+            StringAssert.Contains($"Lv.{level}", label.text);
+            Assert.IsFalse(label.raycastTarget);
+            Assert.AreEqual(Color.clear, Choice(level).targetGraphic.color);
+            var outline = item.Find("outline").GetComponent<SpriteRenderer>();
+            var border = Border(level);
+            Assert.AreEqual(level == sniper.SelectedLevel, border.enabled);
+            Assert.AreSame(outline.sprite, border.sprite);
+            Assert.AreEqual(outline.sortingLayerID, border.sortingLayerID);
+            Assert.AreEqual(outline.sortingOrder - 1, border.sortingOrder);
+            var panel = outline.transform.Find("Panel").GetComponent<SpriteRenderer>();
+            Assert.AreSame(outline.sprite, panel.sprite);
+            Assert.Less(panel.sortingOrder, border.sortingOrder);
+            Assert.Less(Vector3.Distance(outline.bounds.center, border.bounds.center), 0.001f);
+            Vector3 inset = outline.bounds.extents - border.bounds.extents;
+            Assert.Greater(inset.x, 0f);
+            Assert.AreEqual(inset.x, inset.y, 0.001f);
+        }
+        var settings = new SerializedObject(sniper);
+        settings.FindProperty("selectedBorderColor").colorValue = Color.cyan;
+        settings.ApplyModifiedPropertiesWithoutUndo();
+        yield return null;
+        Assert.AreEqual(Color.cyan, Border(sniper.SelectedLevel).color);
         icon.onClick.Invoke();
     }
 
+    private Transform Collection => (Transform)typeof(Sniper).GetField("selector", Private).GetValue(sniper);
+
     private Button Choice(int level) =>
-        sniper.transform.Find($"Sniper Levels/Level {level}").GetComponent<Button>();
+        Collection.Find($"sniper {level}").GetComponentInChildren<Button>(true);
+
+    private SpriteRenderer Border(int level) =>
+        Collection.Find($"sniper {level}/outline/Selection Border").GetComponent<SpriteRenderer>();
+
+    [UnityTest]
+    public IEnumerator CollectionRisesInLevelOrderAndRestartsOnReopen()
+    {
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/UI/sniper collection.prefab");
+        Transform Item(int level) => Collection.Find($"sniper {level}");
+        Vector3 Rest(int level) => prefab.transform.Find($"sniper {level}").localPosition;
+        icon.onClick.Invoke();
+        Vector3 start = Item(1).localPosition;
+        Assert.Less(start.y, Rest(1).y);
+        Assert.IsTrue(Item(1).gameObject.activeInHierarchy);
+        Assert.IsFalse(Item(2).gameObject.activeInHierarchy);
+        Assert.IsFalse(Item(3).gameObject.activeInHierarchy);
+        yield return WaitForGameSeconds(0.115f);
+        Assert.Greater(Item(1).localPosition.y, start.y);
+        Assert.IsTrue(Item(2).gameObject.activeInHierarchy);
+        Assert.Less(Item(2).localPosition.y, Rest(2).y);
+        Assert.IsFalse(Item(3).gameObject.activeInHierarchy);
+
+        icon.onClick.Invoke();
+        for (int i = 1; i <= 3; i++)
+            Assert.AreEqual(Rest(i), Item(i).localPosition);
+        icon.onClick.Invoke();
+        Assert.AreEqual(start, Item(1).localPosition);
+        Assert.IsFalse(Item(2).gameObject.activeInHierarchy);
+        yield return WaitForGameSeconds(0.2f);
+        Assert.IsTrue(Item(3).gameObject.activeInHierarchy);
+        Assert.Less(Item(3).localPosition.y, Rest(3).y);
+        yield return WaitForGameSeconds(0.22f);
+        for (int i = 1; i <= 3; i++)
+            Assert.AreEqual(Rest(i), Item(i).localPosition);
+    }
+
+    [UnityTest]
+    public IEnumerator CollectionCollidersCaptureTapsWithoutAiming()
+    {
+        var village = VillageManagement.Instance;
+        village.SetCurrentOxygen(100);
+        icon.onClick.Invoke();
+        // All three choices are visible and still moving.
+        yield return WaitForGameSeconds(0.2f);
+        Canvas.ForceUpdateCanvases();
+        var hits = new List<RaycastResult>();
+        var pointer = new PointerEventData(EventSystem.current) { pointerId = 1 };
+        void Tap(int level, bool onCaption)
+        {
+            var button = Choice(level);
+            var box = button.GetComponentInParent<BoxCollider2D>();
+            Vector3 point = onCaption ? box.transform.Find("txt pos").position : box.transform.TransformPoint(box.offset);
+            pointer.position = RectTransformUtility.WorldToScreenPoint(Camera.main, point);
+            EventSystem.current.RaycastAll(pointer, hits);
+            Assert.IsNotEmpty(hits);
+            var target = hits[0].gameObject;
+            Assert.AreSame(button.gameObject, ExecuteEvents.ExecuteHierarchy(target, pointer, ExecuteEvents.pointerDownHandler));
+            ExecuteEvents.ExecuteHierarchy(target, pointer, ExecuteEvents.pointerUpHandler);
+            ExecuteEvents.ExecuteHierarchy(target, pointer, ExecuteEvents.pointerClickHandler);
+            Assert.IsNull(typeof(Sniper).GetField("pointerId", Private).GetValue(sniper));
+        }
+
+        Tap(2, false);
+        Assert.AreEqual(1, sniper.SelectedLevel);
+        Assert.AreEqual(100, village.CurrentOxygen);
+        village.SetVillageProgress(3, 0);
+        village.SetCurrentOxygen(100);
+        foreach (int level in new[] { 2, 3, 1 })
+        {
+            Tap(level, true);
+            Assert.AreEqual(level, sniper.SelectedLevel);
+            for (int i = 1; i <= 3; i++)
+                Assert.AreEqual(i == level, Border(i).enabled);
+            Tap(level, false);
+            Assert.AreEqual(level, sniper.SelectedLevel);
+        }
+        Assert.AreEqual(10, village.CurrentOxygen);
+        var first = Choice(1);
+        var box = first.GetComponentInParent<BoxCollider2D>();
+        box.enabled = false;
+        EventSystem.current.RaycastAll(pointer, hits);
+        Assert.IsFalse(hits.Exists(hit => hit.gameObject == first.gameObject));
+        icon.onClick.Invoke();
+    }
 
     [UnityTest]
     public IEnumerator LevelButtonsFollowSniperLevPosWhileOpenAndAfterReopening()
@@ -808,14 +1023,15 @@ public sealed class SniperSpawnPlayTests
 
         void AssertCentered(Transform point)
         {
-            Assert.Less(Vector2.Distance(point.position, Choice(2).transform.position), 0.01f);
-            Assert.AreEqual(-194f, Choice(1).transform.localPosition.x, 0.01f);
-            Assert.AreEqual(194f, Choice(3).transform.localPosition.x, 0.01f);
+            Assert.Less(Vector2.Distance(point.position, Collection.position), 0.01f);
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/UI/sniper collection.prefab");
+            Assert.AreEqual(prefab.transform.localScale * 140f, Collection.localScale);
         }
 
         AssertCentered(marker);
         marker.anchoredPosition += new Vector2(-60f, 40f);
-        yield return null;
+        int movedFrame = Time.frameCount;
+        while (Time.frameCount < movedFrame + 2) yield return null;
         AssertCentered(marker);
         icon.onClick.Invoke();
         Assert.IsFalse(Choice(2).gameObject.activeInHierarchy);
@@ -858,6 +1074,8 @@ public sealed class SniperSpawnPlayTests
             fileName.SetValue(village, path);
             autoSave.SetValue(village, true);
             Choice(2).onClick.Invoke();
+            Assert.IsFalse(Border(1).enabled);
+            Assert.IsTrue(Border(2).enabled);
             Assert.AreEqual(70, village.CurrentOxygen);
             Choice(1).onClick.Invoke();
             Choice(2).onClick.Invoke();
@@ -890,6 +1108,79 @@ public sealed class SniperSpawnPlayTests
         Choice(2).onClick.Invoke();
         Assert.AreEqual(2, sniper.SelectedLevel);
         Assert.AreEqual(10, village.CurrentOxygen);
+    }
+
+    [UnityTest]
+    public IEnumerator EachShotSpawnsOneUiBulletAtTheSelectedSniper()
+    {
+        VillageManagement.Instance.SetVillageProgress(3, 0);
+        VillageManagement.Instance.SetCurrentOxygen(100);
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/UI/sniper ui bullet.prefab");
+        var sprite = prefab.GetComponent<SpriteRenderer>().sprite;
+        var pointer = new PointerEventData(EventSystem.current) { position = new Vector2(-500f, -500f) };
+        icon.onClick.Invoke();
+        yield return WaitForGameSeconds(0.4f);
+        var characters = new Transform[3];
+        var origins = new Vector3[3];
+        for (int i = 0; i < characters.Length; i++)
+        {
+            characters[i] = Collection.Find($"sniper {i + 1}/char");
+            origins[i] = characters[i].localPosition;
+        }
+        for (int level = 1; level <= 3; level++)
+        {
+            if (level > 1) Choice(level).onClick.Invoke();
+            if (level == 3)
+            {
+                // Fire immediately on reopening, while level 3 would still be hidden.
+                icon.onClick.Invoke();
+                icon.onClick.Invoke();
+            }
+            Assert.AreEqual(level, sniper.SelectedLevel);
+            var item = Collection.Find($"sniper {level}");
+            var point = item.Find("bullet point");
+            var character = characters[level - 1].GetComponent<SpriteRenderer>();
+            var origin = origins[level - 1];
+            var pointPosition = point.localPosition;
+            sniper.OnPointerDown(pointer);
+            sniper.OnPointerUp(pointer);
+            int expected = 1 + (int)typeof(Sniper).GetField("remainingShots", Private).GetValue(sniper);
+            if (level == 2) Assert.That(expected, Is.InRange(2, 3));
+            else Assert.AreEqual(level == 1 ? 1 : 5, expected);
+
+            var seen = new HashSet<Transform>();
+            int kicks = 0;
+            bool wasRecoiling = false;
+            float deadline = Time.time + 0.8f;
+            while (Time.time < deadline)
+            {
+                bool recoiling = character.transform.localPosition.x < origin.x;
+                if (recoiling && !wasRecoiling) kicks++;
+                wasRecoiling = recoiling;
+                Assert.AreEqual(pointPosition, point.localPosition);
+                for (int i = 1; i <= 3; i++)
+                {
+                    if (i != level) Assert.AreEqual(origins[i - 1], characters[i - 1].localPosition);
+                    var marker = Collection.Find($"sniper {i}/bullet point");
+                    if (marker.childCount == 0) continue;
+                    Assert.AreSame(point, marker);
+                    Assert.AreEqual(1, marker.childCount);
+                    var bullet = marker.GetChild(0);
+                    if (!seen.Add(bullet)) continue;
+                    Assert.IsTrue(recoiling);
+                    Assert.IsTrue(bullet.gameObject.activeInHierarchy);
+                    Assert.AreEqual(Vector3.zero, bullet.localPosition);
+                    var renderer = bullet.GetComponent<SpriteRenderer>();
+                    Assert.AreSame(sprite, renderer.sprite);
+                    Assert.Greater(renderer.sortingOrder, character.sortingOrder);
+                }
+                yield return null;
+            }
+            Assert.AreEqual(expected, seen.Count);
+            Assert.AreEqual(expected, kicks);
+            Assert.AreEqual(origin, character.transform.localPosition);
+            Assert.AreEqual(0, point.childCount);
+        }
     }
 
     [UnityTest]
@@ -1390,32 +1681,44 @@ public sealed class SniperSpawnPlayTests
         Physics2D.SyncTransforms();
         var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Village/Villan.prefab").GetComponent<Villan>();
         var otherPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Village/villan1.prefab").GetComponent<Villan>();
-        var first = Villan.Spawn(prefab, null, 1);
-        var second = Villan.Spawn(otherPrefab, null, 1);
-        var missed = Villan.Spawn(prefab, null, 1);
+        // Keep the burst test independent of prefab balance changes.
+        Villan SpawnTarget(Villan template, int sniperHits)
+        {
+            var target = Villan.Spawn(template, null, 1);
+            var settings = new SerializedObject(target);
+            settings.FindProperty("hitCount").intValue = 2;
+            settings.FindProperty("sniperHitCount").intValue = sniperHits;
+            settings.ApplyModifiedPropertiesWithoutUndo();
+            target.Initialize(null, 1);
+            return target;
+        }
+        var first = SpawnTarget(prefab, 7);
+        var second = SpawnTarget(otherPrefab, 10);
+        var missed = SpawnTarget(prefab, 7);
         first.transform.position = second.transform.position = area.bounds.center;
         missed.transform.position = area.bounds.center + Vector3.right * 10f;
         first.gameObject.AddComponent<BoxCollider2D>().isTrigger = true;
 
-        int Remaining(Villan target) => (int)typeof(Villan).GetField("currentHitCount", Private).GetValue(target);
-        int firstHealth = Remaining(first);
-        int secondHealth = Remaining(second);
+        int Remaining(Villan target) => (int)typeof(Villan).GetField("currentSniperHitCount", Private).GetValue(target);
         var firstView = first.GetComponent<SpriteRenderer>();
         var originalColor = firstView.color;
         long score = VillageManagement.Instance.VillageScore;
         sniper.OnPointerUp(pointer);
         Assert.AreEqual(Color.Lerp(originalColor, Color.red, 0.8f), firstView.color);
-        Assert.AreEqual(firstHealth - 1, Remaining(first), "Two colliders must not double the damage.");
-        Assert.AreEqual(secondHealth - 1, Remaining(second));
-        Assert.AreEqual(firstHealth, Remaining(missed));
+        Assert.AreEqual(6, Remaining(first), "Two colliders must count as a single sniper hit.");
+        Assert.AreEqual(9, Remaining(second));
+        Assert.AreEqual(7, Remaining(missed));
+        Assert.IsTrue(first.TakeDamage(1));
+        Assert.AreEqual(6, Remaining(first), "Regular damage must leave sniper hits unchanged.");
 
         Choice(3).onClick.Invoke();
         sniper.OnPointerDown(pointer);
         sniper.OnPointerUp(pointer);
         yield return WaitForGameSeconds(0.7f);
-        Assert.AreEqual(firstHealth - 6, Remaining(first));
-        Assert.AreEqual(secondHealth - 6, Remaining(second));
-        Assert.AreEqual(firstHealth, Remaining(missed));
+        Assert.AreEqual(1, Remaining(first));
+        Assert.AreEqual(4, Remaining(second));
+        Assert.AreEqual(7, Remaining(missed));
+        Assert.AreEqual(1, typeof(Villan).GetField("currentHitCount", Private).GetValue(first));
 
         Choice(1).onClick.Invoke();
         sniper.OnPointerDown(pointer);
@@ -1423,10 +1726,11 @@ public sealed class SniperSpawnPlayTests
         Assert.AreEqual(0, Remaining(first));
         yield return WaitForGameSeconds(0.4f);
         Assert.IsFalse(first.gameObject.activeSelf);
-        Assert.AreEqual(secondHealth - 7, Remaining(second));
+        Assert.AreEqual(3, Remaining(second));
         Assert.AreEqual(score, VillageManagement.Instance.VillageScore);
         Assert.AreSame(first, Villan.Spawn(prefab, null, 1));
-        Assert.AreEqual(firstHealth, Remaining(first));
+        Assert.AreEqual(7, Remaining(first));
+        Assert.AreEqual(2, typeof(Villan).GetField("currentHitCount", Private).GetValue(first));
         Assert.AreEqual(originalColor, firstView.color);
         icon.onClick.Invoke();
     }
@@ -1712,10 +2016,44 @@ public sealed class SniperSpawnPlayTests
         }
         Assert.AreEqual(0, trigger.MutantsRemaining);
         Assert.AreEqual(0, EntranceManagement.Instance.ActiveMutantCount);
-        Assert.AreEqual(before + 5, VillageManagement.Instance.VillageScore);
+        Assert.AreEqual(before + PrefabKillScore(boss), VillageManagement.Instance.VillageScore);
         yield return WaitForGameSeconds(0.65f);
         Assert.AreEqual(1, trigger.MutantsRemaining);
         Assert.That(gauge.localScale.x, Is.InRange(0.8f, 1f));
+    }
+
+    [UnityTest]
+    public IEnumerator EveryKillInALargeWaveAwardsAndDisplaysItsPrefabScoreAfterTimeout()
+    {
+        var management = Object.FindFirstObjectByType<CustomerBloodManagement>();
+        management.GetAvailableEntries()[0].count += 20 - management.GetMaxActiveCustomerCount();
+        StartCycle(0.1f, 60, bossPercent: 50, eliminationTime: 1f);
+        yield return WaitForGameSeconds(2.5f);
+        Assert.AreEqual(0f, trigger.transform.Find("Time Gauge").localScale.x);
+        Assert.AreEqual(12, trigger.MutantsRemaining);
+
+        var fire = typeof(Sniper).GetMethod("TryFire", Private);
+        var village = VillageManagement.Instance;
+        long expected = village.VillageScore;
+        var expectedLabels = new List<string>();
+        foreach (var mutant in Object.FindObjectsByType<CustomerBlood>(FindObjectsSortMode.None))
+        {
+            if (!mutant.IsMutant) continue;
+            int reward = PrefabKillScore(mutant);
+            Assert.Greater(reward, 0);
+            var shot = new object[] { new[] { Hitbox(mutant) } };
+            int hits = new SerializedObject(mutant).FindProperty("mutantHitsToKill").intValue;
+            for (int i = 0; i < hits; i++) fire.Invoke(sniper, shot);
+            expected += reward;
+            expectedLabels.Add($"+{reward}");
+            Assert.AreEqual(expected, village.VillageScore, $"Kill {expectedLabels.Count}");
+        }
+        Assert.AreEqual(12, expectedLabels.Count);
+        Assert.AreEqual(0, trigger.MutantsRemaining);
+        Assert.IsEmpty(AllClearBanners());
+        var scores = System.Array.FindAll(Object.FindObjectsByType<TMPro.TextMeshPro>(FindObjectsSortMode.None),
+            label => label.name == "Village Score");
+        CollectionAssert.AreEquivalent(expectedLabels, System.Array.ConvertAll(scores, score => score.text));
     }
 
     [UnityTest]
@@ -1737,10 +2075,11 @@ public sealed class SniperSpawnPlayTests
             customer => customer.IsMutant);
         var fire = typeof(Sniper).GetMethod("TryFire", Private);
         long before = VillageManagement.Instance.VillageScore;
+        int firstScore = PrefabKillScore(pair[0]);
         icon.onClick.Invoke();
         fire.Invoke(sniper, new object[] { new[] { Hitbox(pair[0]) } });
         icon.onClick.Invoke();
-        Assert.AreEqual(before + 5, VillageManagement.Instance.VillageScore);
+        Assert.AreEqual(before + firstScore, VillageManagement.Instance.VillageScore);
 
         var survivor = pair[1];
         Vector3 exit = survivor.transform.position;
@@ -1755,11 +2094,11 @@ public sealed class SniperSpawnPlayTests
         Assert.IsTrue(sniper.CanSnipe);
         yield return WaitForGameSeconds(3f);
         Assert.AreEqual(1, entrance.ActiveMutantCount);
-        Assert.AreEqual(before + 5, VillageManagement.Instance.VillageScore);
+        Assert.AreEqual(before + firstScore, VillageManagement.Instance.VillageScore);
 
         icon.onClick.Invoke();
         fire.Invoke(sniper, new object[] { new[] { Hitbox(returned) } });
-        Assert.AreEqual(before + 10, VillageManagement.Instance.VillageScore);
+        Assert.AreEqual(before + firstScore + PrefabKillScore(returned), VillageManagement.Instance.VillageScore);
         Assert.AreEqual(0, trigger.MutantsRemaining);
         Assert.IsEmpty(AllClearBanners());
         yield return WaitForGameSeconds(0.45f);

@@ -29,6 +29,8 @@ public sealed class StageBackgroundTests
         second = new GameObject("Second background");
         normal = new GameObject("Normal phase");
         normal.SetActive(false);
+        normal.AddComponent<BoxCollider2D>().isTrigger = true;
+        normal.AddComponent<PhaseEndTrigger>();
         manager.initialPoolSizePerPrefab = 0;
         manager.backgroundPrefab = first;
         manager.backgroundPrefabs = new[] { first, second, second, null };
@@ -52,102 +54,88 @@ public sealed class StageBackgroundTests
     }
 
     [UnityTest]
-    public IEnumerator FirstBackgroundChangeFavorsElementZeroOnlyUntilTheFirstSwap()
+    public IEnumerator NormalPassesAdvanceInOrderAcrossStagesThenStayOnDefault()
+    {
+        var third = new GameObject("Third background");
+        manager.backgroundPrefabs = new[] { first, second, null, second, third };
+        manager.changeBackgroundAfterPhases = 2;
+        manager.maxBackgroundChanges = 2;
+        manager.speedUp2 = 4;
+        manager.ResetState();
+        Call("SpawnPhase");
+        Assert.IsTrue(first.activeSelf);
+        Assert.AreEqual(0, Get<int>("backgroundPhasesPassed"));
+
+        foreach (GameObject expected in new[] { second, third, first, first })
+        {
+            GameObject previous = Get<GameObject>("currentBackgroundSource");
+            var trigger = LastTrigger();
+            manager.OnPhasePassed(trigger);
+            manager.OnPhasePassed(trigger);
+            Assert.AreEqual(0, Get<int>("pendingBackgroundChanges"));
+            Assert.AreSame(previous, Get<GameObject>("currentBackgroundSource"));
+            manager.OnPhasePassed(LastTrigger());
+            Assert.AreEqual(expected == previous ? 0 : 1, Get<int>("pendingBackgroundChanges"));
+            yield return WaitForBackground(expected);
+        }
+        Assert.AreEqual(9, manager.GetPhaseSpawnCount());
+        Assert.AreEqual(3, Call("GetCurrentPhaseStage"));
+        Assert.AreSame(normal, NextPhase(3));
+    }
+
+    [UnityTest]
+    public IEnumerator ZeroLimitDisablesPreBossChangesAndRetryRestartsTheOrder()
     {
         var third = new GameObject("Third background");
         manager.backgroundPrefabs = new[] { second, third };
+        manager.changeBackgroundAfterPhases = 1;
+        manager.maxBackgroundChanges = 0;
         manager.ResetState();
-        for (int run = 0; run < 2; run++)
-        {
-            int preferred = 0;
-            Random.InitState(107);
-            for (int i = 0; i < 10000; i++)
-            {
-                var next = (GameObject)Call("SelectNextBackground");
-                if (next == second) preferred++;
-                else Assert.AreSame(third, next);
-            }
-            Assert.That(preferred, Is.InRange(8800, 9200));
-
-            // Keep Element 0 eligible on the next roll by showing Element 1 first.
-            typeof(StageManager).GetMethod("ShowBackground", Private).Invoke(manager, new object[] { third });
-            preferred = 0;
-            for (int i = 0; i < 10000; i++)
-            {
-                var next = (GameObject)Call("SelectNextBackground");
-                if (next == second) preferred++;
-                else Assert.AreSame(first, next);
-            }
-            Assert.That(preferred, Is.InRange(4700, 5300));
-            manager.ResetState();
-        }
-        yield return null;
-    }
-
-    [UnityTest]
-    public IEnumerator Stage1RollsOnceAtItsEndAndOnlySuccessfulRollsScheduleStage3()
-    {
-        int successes = 0;
-        for (int seed = 0; seed < 64; seed++)
-        {
-            manager.ResetState();
-            manager.OnPhasePassed(); // First and only stage 1 phase.
-            Assert.AreEqual(0, Get<int>("pendingBackgroundChanges"));
-            Random.InitState(seed);
-            bool expectedChange = Random.value < 0.5f;
-            Random.InitState(seed);
-            manager.OnPhasePassed(); // Stage 1 ends; stage 2 begins.
-            Assert.AreEqual(expectedChange, Get<bool>("stage1BackgroundChangeTriggered"));
-            Assert.AreEqual(expectedChange ? 1 : 0, Get<int>("pendingBackgroundChanges"));
-            int target = Get<int>("stage3BackgroundChangeAt");
-            if (expectedChange)
-            {
-                successes++;
-                Assert.That(target, Is.InRange(5, 9));
-            }
-
-            for (int count = 1; count <= 14; count++)
-            {
-                manager.OnPhasePassed();
-                Assert.AreEqual(expectedChange && count >= target,
-                    Get<bool>("stage3BackgroundChangeTriggered"));
-                Assert.AreEqual(expectedChange ? (count >= target ? 2 : 1) : 0,
-                    Get<int>("pendingBackgroundChanges"), "A stage 3 change is guaranteed exactly once.");
-            }
-        }
-        Assert.That(successes, Is.InRange(16, 48), "Both branches of the 50% roll must be exercised.");
-        yield return null;
-    }
-
-    [UnityTest]
-    public IEnumerator BackgroundChangesKeepStage2AndStage3SpawningAndAdvancing()
-    {
-        manager.stage1BackgroundChangeChance = 1f;
-        manager.speedUp2 = 6;
-        Set("phaseSpawnCount", manager.speedUp1);
         Call("SpawnPhase");
-        Assert.AreEqual(1, Get<int>("pendingBackgroundChanges"));
-        Assert.AreEqual(2, Call("GetCurrentPhaseStage"));
-        Assert.AreEqual(manager.speedUp1 + 1, manager.GetPhaseSpawnCount());
-        for (int i = 0; i < 3; i++) Call("SpawnPhase");
-        Assert.AreEqual(manager.speedUp1 + 4, manager.GetPhaseSpawnCount());
-        for (int frame = 0; frame < 5 && !second.activeSelf; frame++)
-            yield return null;
-        Assert.IsTrue(second.activeSelf);
-        Assert.AreEqual(2, Call("GetCurrentPhaseStage"));
-
-        Set("phaseSpawnCount", manager.speedUp2);
-        Set("stage3BackgroundChangeAt", 1);
-        Call("SpawnPhase");
-        Assert.IsTrue(Get<bool>("stage3BackgroundChangeTriggered"));
-        Assert.AreEqual(3, Call("GetCurrentPhaseStage"));
-        for (int i = 0; i < 4; i++) Call("SpawnPhase");
-        Assert.AreEqual(manager.speedUp2 + 5, manager.GetPhaseSpawnCount());
-        for (int frame = 0; frame < 5 && !first.activeSelf; frame++)
-            yield return null;
+        manager.OnPhasePassed(LastTrigger());
+        Assert.AreEqual(0, Get<int>("pendingBackgroundChanges"));
         Assert.IsTrue(first.activeSelf);
-        Assert.AreEqual(3, Call("GetCurrentPhaseStage"));
-        Assert.AreSame(normal, NextPhase(3));
+
+        manager.maxBackgroundChanges = 3;
+        manager.ResetState();
+        Call("SpawnPhase");
+        foreach (var expected in new[] { second, third, second, first })
+        {
+            manager.OnPhasePassed(LastTrigger());
+            yield return WaitForBackground(expected);
+        }
+        manager.ResetState();
+        Assert.IsTrue(first.activeSelf);
+        Call("SpawnPhase");
+        manager.OnPhasePassed(LastTrigger());
+        yield return WaitForBackground(second);
+    }
+
+    [UnityTest]
+    public IEnumerator ShortIntervalsQueueOnlyOneReturnWhileCaveIsMoving()
+    {
+        manager.changeBackgroundAfterPhases = 1;
+        manager.maxBackgroundChanges = 1;
+        manager.preBackgroundPrefab = new GameObject("Transition");
+        manager.preBackgroundPrefab.SetActive(false);
+        manager.preBackgroundPoint = new GameObject("Start").transform;
+        manager.preBackgroundPoint.position = Vector3.right * 10f;
+        manager.preBackgroundPoint2 = new GameObject("End").transform;
+        manager.preBackgroundPoint2.position = Vector3.left * 10f;
+        Call("SpawnPhase");
+        manager.OnPhasePassed(LastTrigger());
+        yield return WaitGameSeconds(0.2f);
+        var effect = Get<GameObject>("preBackgroundInstance");
+        Assert.IsNotNull(effect);
+        effect.transform.position = Vector3.zero;
+        Call("LateUpdate");
+        Assert.IsTrue(second.activeSelf);
+        for (int i = 0; i < 4; i++) manager.OnPhasePassed(LastTrigger());
+        Assert.AreEqual(1, Get<int>("pendingBackgroundChanges"));
+        manager.ResetState();
+        Assert.AreEqual(0, Get<int>("pendingBackgroundChanges"));
+        Assert.IsTrue(first.activeSelf);
+        Assert.IsFalse(second.activeSelf);
     }
 
     [UnityTest]
@@ -195,9 +183,7 @@ public sealed class StageBackgroundTests
     [UnityTest]
     public IEnumerator CancelledResetMissingAndPostBossBackgroundChangesKeepTheirPhasePools()
     {
-        manager.stage1BackgroundChangeChance = 0f;
         Set("phaseSpawnCount", manager.speedUp1);
-        Call("TryRollStage1BackgroundChange");
         Assert.AreEqual(0, Get<int>("pendingBackgroundChanges"));
         Assert.AreEqual(2, Call("GetCurrentPhaseStage"));
         Call("RequestBackgroundChange");
@@ -221,7 +207,8 @@ public sealed class StageBackgroundTests
         manager.ResetState();
         Call("ResumeAfterBoss");
         Assert.AreEqual(104, Call("GetCurrentPhaseStage"));
-        Assert.AreEqual(1, Get<int>("pendingBackgroundChanges"));
+        Assert.AreEqual(0, Get<int>("pendingBackgroundChanges"));
+        Assert.IsTrue((bool)Call("RequestBackgroundChange"));
         for (int cycle = 0; cycle < 4; cycle++)
         {
             // Start a fresh two-phase cycle while the background change is still queued.
@@ -246,28 +233,14 @@ public sealed class StageBackgroundTests
         var miniBoss = new GameObject("Mini boss phase") { tag = "miniBoss" };
         miniBoss.SetActive(false);
         manager.stage3SpecialPhasePrefabs = new[] { new SpecialPhaseEntry { prefab = special, spawnChance = 1f } };
-        Set("stage1BackgroundChangeTriggered", true);
-        Set("stage3BackgroundChangeAt", 5);
-        for (int i = 0; i < 6; i++)
+        var classify = typeof(StageManager).GetMethod("IsNormalBackgroundCountPhase", Private);
+        foreach (int stage in new[] { 3, 104 })
         {
-            Spawn(3, special);
-            Spawn(0, normal);
-            Spawn(3, machineGun);
-            Spawn(3, miniBoss);
+            foreach (var excluded in new[] { special, machineGun, miniBoss })
+                Assert.IsFalse((bool)classify.Invoke(manager, new object[] { stage, excluded }));
+            Assert.IsTrue((bool)classify.Invoke(manager, new object[] { stage, normal }));
         }
-        Assert.AreEqual(0, Get<int>("stage3NormalPhaseSpawnCount"));
-        Assert.AreEqual(0, Get<int>("pendingBackgroundChanges"));
-        for (int i = 0; i < 4; i++) Spawn(3, normal);
-        Assert.AreEqual(0, Get<int>("pendingBackgroundChanges"));
-        Spawn(3, normal);
-        Assert.AreEqual(1, Get<int>("pendingBackgroundChanges"));
-        Set("stage4BackgroundChangeAt", 2);
-        for (int i = 0; i < 6; i++) Spawn(104, special);
-        Assert.AreEqual(0, Get<int>("stage4NormalPhaseSpawnCount"));
-        Spawn(104, normal);
-        Assert.AreEqual(1, Get<int>("pendingBackgroundChanges"));
-        Spawn(104, normal);
-        Assert.AreEqual(2, Get<int>("pendingBackgroundChanges"));
+        Assert.IsFalse((bool)classify.Invoke(manager, new object[] { 0, normal }));
         yield return null;
     }
 
@@ -318,24 +291,43 @@ public sealed class StageBackgroundTests
     }
 
     [UnityTest]
-    public IEnumerator BossAlwaysChangesBackgroundAndMixedStageMinimumGrowsByOne()
+    public IEnumerator PostBossUsesFreshFixedIntervalsAndIncludesDefaultWithoutRepeats()
     {
+        manager.changeBackgroundAfterPhases = 3;
+        manager.stage34BackgroundChangeInterval = 2;
+        manager.maxBackgroundChanges = 0;
+        Call("SpawnPhase");
+        manager.OnPhasePassed(LastTrigger());
         Call("ResumeAfterBoss");
-        Assert.AreEqual(1, Get<int>("pendingBackgroundChanges"));
-        Assert.AreEqual(1, Get<int>("stage4NormalPhaseSpawnCount"), "The first resumed normal phase counts.");
-        for (int cycle = 0; cycle < 8; cycle++)
+        Assert.AreEqual(0, Get<int>("pendingBackgroundChanges"));
+        Assert.AreEqual(0, Get<int>("backgroundPhasesPassed"));
+        foreach (var expected in new[] { second, first, second, first })
         {
-            int minimum = 8 + cycle;
-            int target = Get<int>("stage4BackgroundChangeAt");
-            Assert.That(target, Is.InRange(minimum, minimum + (cycle == 0 ? 3 : 1)));
-            int spawned = Get<int>("stage4NormalPhaseSpawnCount");
-            for (int i = spawned; i < target - 1; i++) manager.OnPhasePassed();
-            Assert.AreEqual(cycle + 1, Get<int>("pendingBackgroundChanges"));
-            manager.OnPhasePassed();
-            Assert.AreEqual(cycle + 2, Get<int>("pendingBackgroundChanges"));
-            Assert.AreEqual(0, Get<int>("stage4NormalPhaseSpawnCount"), "Each interval counts from the previous change.");
+            manager.OnPhasePassed(LastTrigger());
+            Assert.AreEqual(0, Get<int>("pendingBackgroundChanges"));
+            manager.OnPhasePassed(LastTrigger());
+            Assert.AreEqual(1, Get<int>("pendingBackgroundChanges"));
+            yield return WaitForBackground(expected);
         }
-        manager.ResetState(); // Do not leave the queued transitions running.
+    }
+
+    [UnityTest]
+    public IEnumerator MixedStageRandomSelectionIncludesEveryDistinctSource()
+    {
+        var third = new GameObject("Third background");
+        manager.backgroundPrefabs = new[] { second, second, first, third, null };
+        manager.ResetState();
+        Call("ResumeAfterBoss");
+        var seen = new HashSet<GameObject>();
+        Random.InitState(17);
+        for (int i = 0; i < 32; i++)
+        {
+            var next = (GameObject)Call("SelectNextBackground");
+            Assert.AreNotSame(Get<GameObject>("currentBackgroundSource"), next);
+            seen.Add(next);
+            Set("currentBackgroundSource", next);
+        }
+        CollectionAssert.AreEquivalent(new[] { first, second, third }, seen);
         yield return null;
     }
 
@@ -383,7 +375,7 @@ public sealed class StageBackgroundTests
         Assert.IsNull(Get<GameObject>("preBackgroundInstance"));
         Assert.IsFalse(effect.activeSelf);
         Assert.AreEqual(0, Get<int>("pendingBackgroundChanges"));
-        Assert.IsFalse(Get<bool>("stage1BackgroundRollCompleted"));
+        Assert.AreEqual(0, Get<int>("preBossBackgroundStep"));
         Call("RequestBackgroundChange");
         yield return null;
         manager.ResetState();
@@ -519,6 +511,7 @@ public sealed class StageBackgroundTests
         GameObject other = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Arcade/Background2.prefab");
         manager.backgroundPrefabs = new[] { manager.backgroundPrefab, other, other };
         manager.ResetState();
+        Set("postBossMixedPhaseUnlocked", true);
         var instances = Get<Dictionary<GameObject, GameObject>>("backgroundInstances");
         GameObject start = instances[manager.backgroundPrefab];
         for (int i = 0; i < 6; i++)
@@ -543,13 +536,20 @@ public sealed class StageBackgroundTests
         Assert.IsTrue(start == null, "Manager destruction must release prefab instances.");
     }
 
-    private void Spawn(int stage, GameObject prefab)
+    private PhaseEndTrigger LastTrigger()
     {
-        Get<Dictionary<int, List<GameObject>>>("phaseShuffleByStage")[stage] = new List<GameObject> { prefab };
-        if (stage == 0) manager.testPhasePrefabs = new[] { prefab };
-        typeof(StageManager).GetMethod("SpawnPhaseInternal", Private, null,
-            new[] { typeof(int), typeof(bool), typeof(bool), typeof(bool) }, null)
-            .Invoke(manager, new object[] { stage, false, false, true });
+        var phases = Get<IList>("activePhases");
+        object last = phases[phases.Count - 1];
+        var obj = (GameObject)last.GetType().GetField("obj").GetValue(last);
+        return obj.GetComponentInChildren<PhaseEndTrigger>();
+    }
+
+    private IEnumerator WaitForBackground(GameObject expected)
+    {
+        for (int frame = 0; frame < 5 && !expected.activeSelf; frame++)
+            yield return null;
+        Assert.AreSame(expected, Get<GameObject>("currentBackgroundSource"));
+        Assert.IsTrue(expected.activeSelf);
     }
 
     private static IEnumerator WaitGameSeconds(float seconds)

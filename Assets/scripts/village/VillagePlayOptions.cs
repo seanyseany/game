@@ -5,6 +5,14 @@ using UnityEngine;
 [DisallowMultipleComponent]
 public sealed class VillagePlayOptions : MonoBehaviour
 {
+    [Header("Map Options")]
+    [SerializeField] private SpriteRenderer mapPreview;
+    [SerializeField, Tooltip("왼쪽부터 표시할 맵 이미지입니다. 마지막 맵 다음에는 잠금 이미지가 표시됩니다.")]
+    private Sprite[] mapSprites = Array.Empty<Sprite>();
+    [SerializeField] private Sprite lockedMapSprite;
+    [SerializeField] private Collider2D mapLeftButton;
+    [SerializeField] private Collider2D mapRightButton;
+
     [Header("Player Options")]
     [SerializeField] private Collider2D[] playerPositions = new Collider2D[5];
     [SerializeField] private Transform[] playerButtonArtwork = new Transform[5];
@@ -25,8 +33,14 @@ public sealed class VillagePlayOptions : MonoBehaviour
     private SpriteRenderer playButtonRenderer;
     private Color playButtonColor;
 
-    internal void Bind(Transform panelRoot, Action<int> selectPlayer, Action<int> selectDifficulty, Action start)
+    internal int MapCount => mapSprites.Length;
+    internal bool IsMapAvailable(int index) => index >= 0 && index < MapCount && mapSprites[index] != null;
+
+    internal void Bind(Transform panelRoot, Action<int> selectPlayer, Action<int> selectDifficulty,
+        Action<int> moveMap, Action start)
     {
+        DeliveryView.BindScaledClick(mapLeftButton.gameObject, () => moveMap(-1));
+        DeliveryView.BindScaledClick(mapRightButton.gameObject, () => moveMap(1));
         BindPositions(playerPositions, playerButtonArtwork, null, 1, selectPlayer);
         BindPositions(levelPositions, levelButtonArtwork, levelButtonLabels, 0, selectDifficulty);
         if (playButton != null)
@@ -47,8 +61,9 @@ public sealed class VillagePlayOptions : MonoBehaviour
             DeliveryRuntime.Current.CancelDrag(this);
     }
 
-    internal void ShowSelection(int playerType, int difficultyIndex, bool canPlay)
+    internal void ShowSelection(int playerType, int difficultyIndex, int mapIndex, bool canPlay)
     {
+        mapPreview.sprite = IsMapAvailable(mapIndex) ? mapSprites[mapIndex] : lockedMapSprite;
         int playerIndex = playerType - 1;
         PlaceRedLine(playerRedLine, playerPositions, playerIndex);
         PlaceRedLine(levelRedLine, levelPositions, difficultyIndex);

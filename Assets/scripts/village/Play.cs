@@ -15,6 +15,7 @@ public class Play : MonoBehaviour
     private VillageManagement village;
     private bool ownsPanel;
     private bool sceneTransitionInProgress;
+    private int selectedMapIndex;
     private int selectedPlayerType = 1;
     private int selectedDifficultyIndex = VillageManagement.DefaultArcadeDifficultyIndex;
 
@@ -66,6 +67,7 @@ public class Play : MonoBehaviour
         if (sceneTransitionInProgress || !EnsurePanel())
             return;
 
+        selectedMapIndex = 0;
         HandleVillageReady(VillageManagement.EnsureInstance());
         if (village != null)
         {
@@ -105,7 +107,7 @@ public class Play : MonoBehaviour
             return false;
         }
 
-        options.Bind(panelRoot.transform, SelectPlayer, SelectDifficulty, StartSelectedArcade);
+        options.Bind(panelRoot.transform, SelectPlayer, SelectDifficulty, MoveMap, StartSelectedArcade);
         DeliveryPointer.Bind(panelRoot, (screen, finger) => { });
         DeliveryWindows.Register(panelRoot, ClosePlayMenu, panelRoot.GetComponent<BoxCollider2D>(),
             openButton != null ? openButton.gameObject : gameObject);
@@ -147,15 +149,24 @@ public class Play : MonoBehaviour
         RefreshSelection();
     }
 
+    private void MoveMap(int direction)
+    {
+        // The slot after the last registered map is the locked preview.
+        selectedMapIndex = Mathf.Clamp(selectedMapIndex + direction, 0, options.MapCount);
+        RefreshSelection();
+    }
+
+    private bool CanStart => village != null && village.IsArcadePlayerAvailable(selectedPlayerType)
+        && options.IsMapAvailable(selectedMapIndex);
+
     private void RefreshSelection()
     {
-        bool canPlay = village != null && village.IsArcadePlayerAvailable(selectedPlayerType);
-        options?.ShowSelection(selectedPlayerType, selectedDifficultyIndex, canPlay);
+        options?.ShowSelection(selectedPlayerType, selectedDifficultyIndex, selectedMapIndex, CanStart);
     }
 
     private void StartSelectedArcade()
     {
-        if (sceneTransitionInProgress || village == null || !village.IsArcadePlayerAvailable(selectedPlayerType))
+        if (sceneTransitionInProgress || !CanStart)
             return;
         if (string.IsNullOrWhiteSpace(arcadeSceneName) || !Application.CanStreamedLevelBeLoaded(arcadeSceneName))
         {

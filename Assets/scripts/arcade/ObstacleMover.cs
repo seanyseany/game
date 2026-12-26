@@ -235,7 +235,7 @@ public class ObstacleMover : MonoBehaviour, IReinitializeOnEnable
 
         if (obstacle != null)
         {
-            obstacle.TriggerDestroySequence();
+            obstacle.TriggerDestroySequence(awardVillageScore: false);
             return;
         }
 
@@ -244,7 +244,7 @@ public class ObstacleMover : MonoBehaviour, IReinitializeOnEnable
 
         if (bulletObstacle != null)
         {
-            bulletObstacle.TriggerDestroySequence();
+            bulletObstacle.TriggerDestroySequence(awardVillageScore: false);
             return;
         }
 

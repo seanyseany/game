@@ -46,10 +46,9 @@ public abstract class BaseTurret : MonoBehaviour
     private Image ammoStatusFillImage;
     private Color ammoStatusNormalFillColor = Color.green;
     private bool ammoStatusNormalFillColorCaptured;
-    private Tycoon.TurretRefillVisual ammoRefillVisual;
-    private Coroutine ammoRefillRoutine;
-    private float ammoRefillStart;
-    private float ammoRefillProgress = 1f;
+    private const float FullGaugeSeconds = 2f;
+    private double? gaugeRefillStartedAt;
+    private float gaugeRefillStartValue;
 
     private static readonly Color AmmoStatusLowFillColor = new Color(0.9f, 0.18f, 0.16f, 1f);
     private const float AmmoStatusLowFillThreshold = 1f / 3f;
@@ -59,9 +58,6 @@ public abstract class BaseTurret : MonoBehaviour
     public int Level => level;
     public int AmmoCurrent => ammoCurrent;
     public int AmmoCapacity => ammoCapacity;
-    internal float DisplayedAmmoFill => Mathf.Lerp(ammoRefillStart,
-        ammoCapacity > 0 ? Mathf.Clamp01((float)ammoCurrent / ammoCapacity) : 0f,
-        Mathf.SmoothStep(0f, 1f, ammoRefillProgress));
     public Vector2 BottomLocalPosition => bottomLocalPosition;
     public Sprite CurrentSprite => GetDataForLevel(level).sprite;
     public int CurrentOxygenPrice => GetDataForLevel(level).oxygenPrice;
@@ -78,11 +74,13 @@ public abstract class BaseTurret : MonoBehaviour
     protected virtual void LateUpdate()
     {
         RefreshStatusBarAnchor();
+        if (gaugeRefillStartedAt.HasValue)
+            UpdateAmmoStatusFill();
     }
 
     protected virtual void OnDisable()
     {
-        StopAmmoRefillFeedback();
+        gaugeRefillStartedAt = null;
         UpdateAmmoStatusFill();
     }
 
@@ -93,7 +91,7 @@ public abstract class BaseTurret : MonoBehaviour
 
     public void ApplyLevel(int targetLevel, bool keepAmmoRatio)
     {
-        StopAmmoRefillFeedback();
+        gaugeRefillStartedAt = null;
         int previousCapacity = Mathf.Max(1, ammoCapacity);
         float fillRatio = previousCapacity > 0 ? (float)ammoCurrent / previousCapacity : 0f;
 
@@ -110,7 +108,7 @@ public abstract class BaseTurret : MonoBehaviour
 
     public void ApplySavedState(int savedLevel, int savedCurrentAmmo, int savedMaxAmmo)
     {
-        StopAmmoRefillFeedback();
+        gaugeRefillStartedAt = null;
         level = Mathf.Clamp(savedLevel, 1, 3);
         ammoCapacity = Mathf.Max(0, GetDataForLevel(level).ammoCapacity);
 
@@ -167,13 +165,11 @@ public abstract class BaseTurret : MonoBehaviour
         if (!VillageManagement.Instance.TrySpendOxygen(price))
             return false;
 
-        bool animate = Application.isPlaying && isActiveAndEnabled;
-        if (animate)
+        // The turret can fire immediately. Only the gauge takes time to catch up.
+        if (Application.isPlaying && isActiveAndEnabled && ammoStatusSlider != null)
         {
-            float visibleFill = DisplayedAmmoFill;
-            StopAmmoRefillFeedback();
-            ammoRefillStart = visibleFill;
-            ammoRefillProgress = 0f;
+            gaugeRefillStartValue = ammoStatusSlider.value;
+            gaugeRefillStartedAt = Time.unscaledTimeAsDouble;
         }
 
         if (percent >= 100)
@@ -185,52 +181,7 @@ public abstract class BaseTurret : MonoBehaviour
         RefreshStatusBar();
         PushState(true);
 
-        if (animate && isActiveAndEnabled)
-        {
-            ammoRefillVisual = new Tycoon.TurretRefillVisual(transform, bottomLocalPosition);
-            ammoRefillRoutine = StartCoroutine(AnimateAmmoRefill());
-        }
         return true;
-    }
-
-    private IEnumerator AnimateAmmoRefill()
-    {
-        const float growSeconds = .14f;
-        const float settleSeconds = .41f;
-        const float totalSeconds = growSeconds + settleSeconds;
-        float started = Time.time;
-        for (float elapsed = 0f; elapsed < growSeconds; elapsed = Time.time - started)
-        {
-            ApplyAmmoRefillFeedback(elapsed / totalSeconds, Mathf.SmoothStep(1f, 1.1f, elapsed / growSeconds));
-            yield return null;
-        }
-
-        started = Time.time;
-        for (float elapsed = 0f; elapsed < settleSeconds; elapsed = Time.time - started)
-        {
-            ApplyAmmoRefillFeedback((growSeconds + elapsed) / totalSeconds, Mathf.SmoothStep(1.1f, 1f, elapsed / settleSeconds));
-            yield return null;
-        }
-
-        ammoRefillRoutine = null;
-        StopAmmoRefillFeedback();
-        UpdateAmmoStatusFill();
-    }
-
-    private void ApplyAmmoRefillFeedback(float progress, float size)
-    {
-        ammoRefillProgress = progress;
-        UpdateAmmoStatusFill();
-        ammoRefillVisual.Apply(progress, size);
-    }
-
-    private void StopAmmoRefillFeedback()
-    {
-        if (ammoRefillRoutine != null) StopCoroutine(ammoRefillRoutine);
-        ammoRefillRoutine = null;
-        ammoRefillVisual?.Clear();
-        ammoRefillVisual = null;
-        ammoRefillProgress = 1f;
     }
 
     public int GetBulletPriceForPercent(int percent, TurretBullet bulletPrefab = null)
@@ -381,7 +332,18 @@ public abstract class BaseTurret : MonoBehaviour
 
     private void UpdateAmmoStatusFill()
     {
-        float normalized = DisplayedAmmoFill;
+        float normalized = ammoCapacity > 0 ? Mathf.Clamp01((float)ammoCurrent / ammoCapacity) : 0f;
+        if (gaugeRefillStartedAt.HasValue)
+        {
+            float elapsed = (float)(Time.unscaledTimeAsDouble - gaugeRefillStartedAt.Value);
+            float visible = gaugeRefillStartValue + elapsed / FullGaugeSeconds;
+            // Stop at the current ammo level even if shots were fired during the refill.
+            if (visible < normalized)
+                normalized = visible;
+            else
+                gaugeRefillStartedAt = null;
+        }
+
         if (ammoStatusSlider != null) ammoStatusSlider.value = normalized;
 
         if (ammoStatusFillImage != null)

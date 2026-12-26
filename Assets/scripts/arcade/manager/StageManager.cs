@@ -89,6 +89,7 @@ public partial class StageManager : MonoBehaviour
         public bool isBossMonsterPhase;
         public float freezeUntil;
         public bool passedEndTrigger;
+        public bool countsForBackground;
     }
 
     private readonly List<PhaseInfo> activePhases = new List<PhaseInfo>(256);
@@ -139,10 +140,17 @@ public partial class StageManager : MonoBehaviour
     [FormerlySerializedAs("background1Prefab")]
     [Tooltip("시작 배경. 씬 오브젝트 또는 프리팹을 등록합니다.")]
     public GameObject backgroundPrefab;
-    [Tooltip("첫 전환에서 다른 후보가 있으면 Element 0을 90% 확률로 선택합니다. 이후에는 시작 배경을 포함해 현재 배경을 제외한 후보를 균등하게 선택합니다.")]
+    [Tooltip("보스 전에는 등록 순서대로 순환합니다. 보스 후에는 기본 배경도 포함해 무작위로 선택합니다. 중복과 빈 항목은 제외합니다.")]
     public GameObject[] backgroundPrefabs;
-    [Tooltip("스테이지 1 종료 시 배경 전환 확률. 0 = 0%, 0.5 = 50%, 1 = 100%")]
-    [Range(0f, 1f)] public float stage1BackgroundChangeChance = 0.5f;
+    [Min(1), InspectorName("Change Background After Phases")]
+    [Tooltip("보스 전, 일반 페이즈를 이 횟수만큼 통과할 때마다 다음 배경으로 교체합니다.")]
+    public int changeBackgroundAfterPhases = 5;
+    [Min(0), InspectorName("Max Background Changes")]
+    [Tooltip("보스 전 추가 배경으로 교체할 횟수입니다. 마지막 배경도 한 구간 유지한 뒤 기본으로 복귀합니다. 0이면 기본 배경만 표시합니다.")]
+    public int maxBackgroundChanges = 2;
+    [Min(1), InspectorName("Stage 3, 4 Change After Phases")]
+    [Tooltip("보스 처치 후 3·4 스테이지에서 일반 페이즈를 이 횟수만큼 통과할 때마다 현재 배경을 제외하고 무작위로 교체합니다.")]
+    public int stage34BackgroundChangeInterval = 8;
     [Tooltip("배경 전환용 프리팹. 자식 center의 월드 X좌표가 0 이하가 되면 배경을 교체합니다.")]
     public GameObject preBackgroundPrefab;
     [FormerlySerializedAs("preBackgroundSpawnPoint")]
@@ -154,7 +162,8 @@ public partial class StageManager : MonoBehaviour
     private readonly List<GameObject> backgroundSources = new List<GameObject>();
     private readonly Dictionary<GameObject, GameObject> backgroundInstances = new Dictionary<GameObject, GameObject>();
     private GameObject currentBackgroundSource;
-    private bool hasChangedBackground;
+    private int backgroundPhasesPassed;
+    private int preBossBackgroundStep;
     private GameObject preBackgroundInstance;
     private Transform preBackgroundCenter;
     private GameObject preBackgroundNextSource;
@@ -162,14 +171,6 @@ public partial class StageManager : MonoBehaviour
     private float preBackgroundDespawnX;
     private Coroutine backgroundChangeRoutine;
     private int pendingBackgroundChanges;
-    private bool stage1BackgroundRollCompleted;
-    private bool stage1BackgroundChangeTriggered;
-    private int stage3NormalPhaseSpawnCount;
-    private int stage3BackgroundChangeAt;
-    private bool stage3BackgroundChangeTriggered;
-    private int stage4NormalPhaseSpawnCount;
-    private int stage4BackgroundIntervalMin = 12;
-    private int stage4BackgroundChangeAt;
 
     private Coroutine stageLoopRoutine;
 
@@ -204,9 +205,7 @@ public partial class StageManager : MonoBehaviour
         }
         foreach (var entry in backgroundInstances)
             if (entry.Value != null) entry.Value.SetActive(false);
-        DeactivateIfSceneObject(backgroundPrefab);
-        if (backgroundPrefabs != null)
-            foreach (GameObject background in backgroundPrefabs) DeactivateIfSceneObject(background);
+        DeactivateBackgroundTemplates();
         gameObject.SetActive(false);
         if (Instance == this) Instance = null;
         Destroy(gameObject);
@@ -546,6 +545,8 @@ public partial class StageManager : MonoBehaviour
             sourcePhase.passedEndTrigger = true;
             if (sourcePhase.isBossMonsterPhase)
                 return;
+            if (sourcePhase.countsForBackground)
+                HandleBackgroundPhasePassed();
         }
 
         if (IsSpeedPhaseSequenceActive)
@@ -690,8 +691,6 @@ public partial class StageManager : MonoBehaviour
             return;
         }
 
-        if (GetCurrentPhaseStage() != TestPhaseStage)
-            TryRollStage1BackgroundChange();
         int speedStage = GetCurrentPhaseStage();
         bool advancesStage = speedStage != TestPhaseStage;
         SpawnPhaseInternal(
@@ -939,10 +938,10 @@ public partial class StageManager : MonoBehaviour
         pendingBossExtraNormalPhase = false;
         spawnPaused = false;
 
-        stage4NormalPhaseSpawnCount = 0;
-        stage4BackgroundIntervalMin = 8;
-        stage4BackgroundChangeAt = Random.Range(8, 12);
-        RequestBackgroundChange();
+        // Start a fresh interval. Let any moving Cave finish its trip without a stale swap.
+        backgroundPhasesPassed = 0;
+        pendingBackgroundChanges = 0;
+        preBackgroundNextSource = null;
         RequestStagePrewarm(PostBossMixedStage);
         SpawnPhase();
     }
@@ -974,82 +973,45 @@ public partial class StageManager : MonoBehaviour
         ResetBossState();
     }
 
+    private void DeactivateBackgroundTemplates()
+    {
+        DeactivateIfSceneObject(backgroundPrefab);
+        if (backgroundPrefabs != null)
+            foreach (GameObject background in backgroundPrefabs) DeactivateIfSceneObject(background);
+    }
+
     private void ResetBackgroundState()
     {
         backgroundChangeRoutine = null; // ResetState has already stopped all coroutines.
         pendingBackgroundChanges = 0;
         ClearPreBackground();
-        stage1BackgroundRollCompleted = false;
-        stage1BackgroundChangeTriggered = false;
-        stage3NormalPhaseSpawnCount = 0;
-        stage3BackgroundChangeAt = 0;
-        stage3BackgroundChangeTriggered = false;
-        stage4NormalPhaseSpawnCount = 0;
-        stage4BackgroundIntervalMin = 12;
-        stage4BackgroundChangeAt = 0;
+        backgroundPhasesPassed = 0;
+        preBossBackgroundStep = 0;
 
         foreach (var entry in backgroundInstances)
             if (entry.Value != null)
                 entry.Value.SetActive(false);
 
+        DeactivateBackgroundTemplates();
+        // Index zero is the default, falling back to the first valid list entry.
         backgroundSources.Clear();
         if (backgroundPrefab != null)
             backgroundSources.Add(backgroundPrefab);
         AddUniquePrefabs(backgroundSources, backgroundPrefabs);
 
-        // Scene backgrounds must also be hidden before their first selection.
-        foreach (GameObject source in backgroundSources)
-            if (source.scene.IsValid())
-                source.SetActive(false);
-
         currentBackgroundSource = null;
-        hasChangedBackground = false;
         if (backgroundSources.Count > 0)
             ShowBackground(backgroundSources[0]);
     }
 
-    private void TryRollStage1BackgroundChange()
+    private void HandleBackgroundPhasePassed()
     {
-        // Called when the next normal phase is requested, after the last stage 1 phase passes.
-        if (stage1BackgroundRollCompleted || postBossMixedPhaseUnlocked || speedUp1 <= 0 || phaseSpawnCount < speedUp1)
+        int interval = postBossMixedPhaseUnlocked ? stage34BackgroundChangeInterval : changeBackgroundAfterPhases;
+        if (++backgroundPhasesPassed < Mathf.Max(1, interval))
             return;
 
-        stage1BackgroundRollCompleted = true;
-        float chance = Mathf.Clamp01(stage1BackgroundChangeChance);
-        stage1BackgroundChangeTriggered = chance > 0f && (chance >= 1f || Random.value < chance) && RequestBackgroundChange();
-        if (stage1BackgroundChangeTriggered)
-            stage3BackgroundChangeAt = Random.Range(5, 10);
-    }
-
-    private void HandleBackgroundPhaseSpawn(int stage, GameObject prefab)
-    {
-        if (!IsNormalBackgroundCountPhase(stage, prefab))
-            return;
-
-        if (stage == 3 && stage1BackgroundChangeTriggered && !stage3BackgroundChangeTriggered)
-        {
-            stage3NormalPhaseSpawnCount++;
-            if (stage3NormalPhaseSpawnCount >= stage3BackgroundChangeAt)
-            {
-                stage3BackgroundChangeTriggered = true;
-                RequestBackgroundChange();
-            }
-        }
-
-        if (stage == MaxPhaseStage || stage == PostBossMixedStage)
-        {
-            if (stage4BackgroundChangeAt == 0)
-                stage4BackgroundChangeAt = Random.Range(stage4BackgroundIntervalMin, stage4BackgroundIntervalMin + 4);
-
-            stage4NormalPhaseSpawnCount++;
-            if (stage4NormalPhaseSpawnCount >= stage4BackgroundChangeAt)
-            {
-                RequestBackgroundChange();
-                stage4NormalPhaseSpawnCount = 0;
-                stage4BackgroundIntervalMin += 1;
-                stage4BackgroundChangeAt = Random.Range(stage4BackgroundIntervalMin, stage4BackgroundIntervalMin + 2);
-            }
-        }
+        backgroundPhasesPassed = 0;
+        RequestBackgroundChange();
     }
 
     private bool IsNormalBackgroundCountPhase(int stage, GameObject prefab)
@@ -1073,9 +1035,18 @@ public partial class StageManager : MonoBehaviour
         return false;
     }
 
+    // With only one alternative, the next distinct background is the default.
+    private int PreBossChangeLimit => backgroundSources.Count == 2
+        ? Mathf.Min(1, maxBackgroundChanges) : maxBackgroundChanges;
+
     private bool RequestBackgroundChange()
     {
         if (backgroundSources.Count < 2)
+            return false;
+
+        // Reserve one last interval for the return to the default, including queued swaps.
+        if (!postBossMixedPhaseUnlocked &&
+            (PreBossChangeLimit <= 0 || preBossBackgroundStep + pendingBackgroundChanges > PreBossChangeLimit))
             return false;
 
         pendingBackgroundChanges++;
@@ -1086,22 +1057,18 @@ public partial class StageManager : MonoBehaviour
 
     private GameObject SelectNextBackground()
     {
-        var candidates = new List<GameObject>();
-        foreach (GameObject source in backgroundSources)
-            if (source != null && source != currentBackgroundSource)
-                candidates.Add(source);
-
-        if (candidates.Count == 0)
-            return null;
-
-        // Remove Element 0 from the remaining 10% so it cannot be drawn twice.
-        if (!hasChangedBackground && candidates.Count > 1 && backgroundPrefabs != null &&
-            backgroundPrefabs.Length > 0 && candidates.Remove(backgroundPrefabs[0]))
+        if (!postBossMixedPhaseUnlocked)
         {
-            if (Random.value < 0.9f)
-                return backgroundPrefabs[0];
+            int step = preBossBackgroundStep++;
+            return step >= PreBossChangeLimit
+                ? backgroundSources[0]
+                : backgroundSources[1 + step % (backgroundSources.Count - 1)];
         }
-        return candidates[Random.Range(0, candidates.Count)];
+
+        // A nonzero offset gives every other background equal odds without allocating a list.
+        int current = backgroundSources.IndexOf(currentBackgroundSource);
+        int offset = Random.Range(1, backgroundSources.Count);
+        return backgroundSources[(current + offset) % backgroundSources.Count];
     }
 
     private IEnumerator CoChangeBackgrounds()
@@ -1116,6 +1083,8 @@ public partial class StageManager : MonoBehaviour
             if (GameData.Instance != null && (GameData.Instance.gameOver || GameData.Instance.IsResetting))
                 break;
 
+            if (pendingBackgroundChanges == 0)
+                break;
             pendingBackgroundChanges--;
             GameObject next = SelectNextBackground();
             if (next == null)
@@ -1173,8 +1142,6 @@ public partial class StageManager : MonoBehaviour
             backgroundInstances.TryGetValue(currentBackgroundSource, out GameObject previous) && previous != null)
             previous.SetActive(false);
 
-        if (currentBackgroundSource != null)
-            hasChangedBackground = true;
         currentBackgroundSource = source;
         instance.SetActive(true);
     }
@@ -1787,6 +1754,7 @@ public partial class StageManager : MonoBehaviour
             cache = cache,
             spawnTime = Time.time,
             isSpeedPhaseSpawn = isSpeedPhaseSpawn,
+            countsForBackground = !isSpeedPhaseSpawn && IsNormalBackgroundCountPhase(stage, prefab),
             freezeUntil = 0f
         };
         activePhases.Add(info);
@@ -1796,9 +1764,6 @@ public partial class StageManager : MonoBehaviour
             phaseSpawnCount++;
             PrewarmUpcomingStage();
         }
-
-        if (!isSpeedPhaseSpawn)
-            HandleBackgroundPhaseSpawn(stage, prefab);
 
         if (runPhaseRolls && GameData.Instance != null)
             GameData.Instance.CheckBossTriggerBeforeSpeedUp(this, phaseSpawnCount);

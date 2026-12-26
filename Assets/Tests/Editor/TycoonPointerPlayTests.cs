@@ -5,6 +5,7 @@ using NUnit.Framework;
 using Tycoon;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.TestTools;
 using UnityEngine.SceneManagement;
 using ResourceItem = Tycoon.Resources;
@@ -40,7 +41,7 @@ public sealed class TycoonPointerPlayTests
         yield return OpenVillageShop();
         var panel = Object.FindFirstObjectByType<VillageShopPanel>();
         var settings = new SerializedObject(panel);
-        var anchor = (SpriteRenderer)settings.FindProperty("showcase").objectReferenceValue;
+        var content = panel.GetComponentInChildren<UnityEngine.UI.ScrollRect>().content;
         // Clear one preview on the panel instance to exercise the automatic sprite fallback.
         foreach (int category in new[] { 0, 2 })
         {
@@ -52,26 +53,102 @@ public sealed class TycoonPointerPlayTests
             items.GetArrayElementAtIndex(1).FindPropertyRelative("showcasePrefab").objectReferenceValue = null;
             settings.ApplyModifiedPropertiesWithoutUndo();
             Call(panel, "SelectCategory", category);
-            yield return null;
-            yield return null;
-            Assert.IsNull(anchor.sprite);
-            var preview = anchor.transform.GetChild(0);
+            var preview = content.GetChild(0).Find("Artwork");
+            // ShowAfterScriptsRemoved resumes on a game frame, not an editor test tick.
+            int deadline = Time.frameCount + 5;
+            while (!preview.gameObject.activeInHierarchy && Time.frameCount < deadline)
+                yield return null;
             Assert.IsTrue(preview.gameObject.activeInHierarchy);
             Assert.Greater(preview.GetComponentsInChildren<SpriteRenderer>().Length, 1);
             Assert.IsNull(preview.GetComponentInChildren<Building>());
             Assert.IsNull(preview.GetComponentInChildren<Oxygen>());
             foreach (var collider in preview.GetComponentsInChildren<Collider2D>()) Assert.IsFalse(collider.enabled);
             Call(panel, "RefreshSelectedItem");
-            Assert.AreSame(preview, anchor.transform.GetChild(0));
-            Call(panel, "SelectRow", 1);
-            Assert.IsNotNull(anchor.sprite);
-            yield return null;
-            Assert.AreEqual(0, anchor.transform.childCount);
+            Assert.AreSame(preview, content.GetChild(0).Find("Artwork"));
+            var fallback = content.GetChild(1).Find("Artwork/Product").GetComponent<SpriteRenderer>();
+            Assert.IsNotNull(fallback.sprite);
+            Assert.AreEqual(SpriteMaskInteraction.VisibleInsideMask, fallback.maskInteraction);
         }
-        Call(panel, "SelectRow", 0);
         Shop.CloseAllShops();
+        Assert.IsFalse(panel.gameObject.activeInHierarchy);
+    }
+
+    [UnityTest]
+    public IEnumerator ShopDragScrollsBothColumnsAndClipsInputOutsideTheRange()
+    {
+        yield return new EnterPlayMode();
+        yield return OpenVillageShop();
         yield return null;
-        Assert.AreEqual(0, anchor.transform.childCount);
+        yield return null;
+        var panel = Object.FindFirstObjectByType<VillageShopPanel>();
+        var scroll = panel.GetComponentInChildren<UnityEngine.UI.ScrollRect>();
+        var first = scroll.content.GetChild(0);
+        var second = scroll.content.GetChild(1);
+        var camera = Camera.main;
+        Vector2 start = camera.WorldToScreenPoint(first.position);
+        var pointer = new UnityEngine.EventSystems.PointerEventData(UnityEngine.EventSystems.EventSystem.current)
+        {
+            position = start,
+            pressPosition = start,
+            pointerPressRaycast = new UnityEngine.EventSystems.RaycastResult
+            {
+                module = scroll.GetComponentInParent<UnityEngine.UI.GraphicRaycaster>()
+            }
+        };
+        var left = first.position;
+        var right = second.position;
+        scroll.OnBeginDrag(pointer);
+        pointer.position = camera.WorldToScreenPoint(first.position + scroll.viewport.TransformVector(Vector3.up * 250f));
+        scroll.OnDrag(pointer);
+        scroll.OnEndDrag(pointer);
+        Assert.Greater(first.position.y, left.y);
+        Assert.AreEqual(left.x, first.position.x, 0.001f);
+        Assert.AreEqual(first.position.y - left.y, second.position.y - right.y, 0.001f);
+        Assert.IsFalse(scroll.viewport.GetComponent<UnityEngine.UI.RectMask2D>().IsRaycastLocationValid(
+            camera.WorldToScreenPoint(first.position), camera));
+        Assert.IsNull(panel.transform.Find("buy button"));
+        Assert.IsNull(panel.transform.Find("x button"));
+        Call(panel, "SelectCategory", 1);
+        yield return null;
+        Assert.AreEqual(1f, scroll.verticalNormalizedPosition, 0.001f);
+    }
+
+    private static SpriteRenderer ShopButtonPrefab(bool canBuy) =>
+        AssetDatabase.LoadAssetAtPath<GameObject>(canBuy ? "Assets/Prefabs/UI/buy button.prefab" :
+            "Assets/Prefabs/UI/x button.prefab").GetComponent<SpriteRenderer>();
+
+    [UnityTest]
+    public IEnumerator ShopButtonsFollowSourcePrefabAndMarkerScale()
+    {
+        yield return new EnterPlayMode();
+        yield return OpenVillageShop();
+        var panel = Object.FindFirstObjectByType<VillageShopPanel>();
+        var card = panel.GetComponentInChildren<UnityEngine.UI.ScrollRect>().content.GetChild(0);
+        var anchor = card.Find("Artwork").GetChild(0).Find("button pos");
+        var button = card.GetComponentInChildren<VillageShopItemInfo>().GetComponentInChildren<UnityEngine.UI.Button>();
+        var buy = ShopButtonPrefab(true);
+        var unavailable = ShopButtonPrefab(false);
+        var settings = new SerializedObject(panel);
+        Assert.AreSame(buy, settings.FindProperty("buyButtonPrefab").objectReferenceValue);
+        Assert.AreSame(unavailable, settings.FindProperty("unavailableButtonPrefab").objectReferenceValue);
+
+        void AssertSize(SpriteRenderer template)
+        {
+            var rect = button.image.rectTransform;
+            Vector2 expected = Vector3.Scale(template.sprite.bounds.size, template.transform.localScale);
+            Assert.AreEqual(expected.x, anchor.InverseTransformVector(rect.TransformVector(Vector3.right * rect.rect.width)).magnitude, .001f);
+            Assert.AreEqual(expected.y, anchor.InverseTransformVector(rect.TransformVector(Vector3.up * rect.rect.height)).magnitude, .001f);
+        }
+
+        Assert.IsTrue(button.interactable);
+        AssertSize(buy);
+        anchor.localScale = new Vector3(.8f, 1.3f, 1f);
+        int frame = Time.frameCount;
+        while (Time.frameCount == frame) yield return null;
+        AssertSize(buy);
+        VillageManagement.Instance.SetCurrentOxygen(0);
+        Assert.IsFalse(button.interactable);
+        AssertSize(unavailable);
     }
 
     [UnityTest]
@@ -82,11 +159,10 @@ public sealed class TycoonPointerPlayTests
         var village = VillageManagement.Instance;
         var panel = Object.FindFirstObjectByType<VillageShopPanel>();
         var settings = new SerializedObject(panel);
-        var anchor = (SpriteRenderer)settings.FindProperty("showcase").objectReferenceValue;
-        var details = panel.GetComponentInChildren<VillageShopItemInfo>().GetComponentInChildren<UnityEngine.UI.Text>();
+        UnityEngine.UI.Text details;
         var scroll = panel.GetComponentInChildren<UnityEngine.UI.ScrollRect>();
         string[][] titles = {
-            new[] { "Fruit", "Fish", "Pharmacy", "Icecream", "ChickenTruck", "Bread", "Coffee", "Lift", "hotSpring", "hotel" },
+            new[] { "Fruit", "Fish", "Pharmacy", "Icecream", "Chicken", "Bread", "Coffee", "Lift", "hotSpring", "hotel" },
             new[] { "Player 1", "Player 2", "Player 3", "Player 4", "Player 5" },
             new[] { "Oil", "Oil", "Oil", "Oil" },
             new[] { "TURRET1 1", "TURRET1 2", "TURRET1 3" }
@@ -100,6 +176,8 @@ public sealed class TycoonPointerPlayTests
             for (int i = 0; i < titles[category].Length; i++)
             {
                 var row = scroll.content.GetChild(i);
+                var action = row.GetComponentInChildren<VillageShopItemInfo>().GetComponentInChildren<UnityEngine.UI.Button>();
+                Assert.IsTrue(action.gameObject.activeInHierarchy);
                 row.GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
                 yield return null;
                 yield return null;
@@ -108,7 +186,15 @@ public sealed class TycoonPointerPlayTests
                 var preview = (GameObject)item.FindPropertyRelative("showcasePrefab").objectReferenceValue;
                 Assert.IsNotNull(source);
                 Assert.IsNotNull(preview);
-                Assert.AreEqual(titles[category][i], row.GetComponentInChildren<TMPro.TMP_Text>().text);
+                details = row.GetComponentInChildren<VillageShopItemInfo>().GetComponentInChildren<UnityEngine.UI.Text>();
+                var model = row.Find("Artwork").GetChild(0);
+                Assert.AreEqual(preview.name + "(Clone)", model.name);
+                Assert.IsTrue(model.gameObject.activeInHierarchy);
+                Assert.That(Vector3.Distance(details.transform.position, model.Find("txt pos").position), Is.LessThan(0.001f));
+                foreach (var sprite in model.GetComponentsInChildren<SpriteRenderer>())
+                    Assert.AreEqual(SpriteMaskInteraction.VisibleInsideMask, sprite.maskInteraction);
+                Assert.That(Vector3.Distance(action.transform.position, model.Find("button pos").position), Is.LessThan(0.001f));
+                Assert.AreSame(ShopButtonPrefab(action.interactable).sprite, action.image.sprite);
                 StringAssert.Contains(titles[category][i], details.text);
                 if (source.TryGetComponent(out Building building))
                     StringAssert.Contains($"1렙 O2 {building.GetPurchasePriceForLevel(1)}", details.text);
@@ -138,23 +224,46 @@ public sealed class TycoonPointerPlayTests
                 }
                 Assert.AreEqual(details.text.IndexOf("O2", System.StringComparison.Ordinal),
                     details.text.LastIndexOf("O2", System.StringComparison.Ordinal), details.text);
-                Assert.AreEqual(preview.name + "(Clone)", anchor.transform.GetChild(0).GetChild(0).name);
-                Assert.IsTrue(anchor.transform.GetChild(0).gameObject.activeInHierarchy);
             }
         }
         Call(panel, "SelectCategory", 0);
+        yield return null;
+        Call(panel, "SelectRow", 1);
+        details = scroll.content.GetChild(0).GetComponentInChildren<UnityEngine.UI.Text>();
+        var purchase = scroll.content.GetChild(0).GetComponentInChildren<VillageShopItemInfo>()
+            .GetComponentInChildren<UnityEngine.UI.Button>();
+        Assert.IsTrue(purchase.interactable);
         int before = village.CurrentOxygen;
+        village.SetCurrentOxygen(0);
+        Assert.IsFalse(purchase.interactable);
+        Assert.AreSame(ShopButtonPrefab(false).sprite, purchase.image.sprite);
+        village.SetCurrentOxygen(before);
+        Assert.IsTrue(purchase.interactable);
+        Assert.AreSame(ShopButtonPrefab(true).sprite, purchase.image.sprite);
         var fruitSource = (GameObject)settings.FindProperty("categories").GetArrayElementAtIndex(0)
             .FindPropertyRelative("items").GetArrayElementAtIndex(0).FindPropertyRelative("informationPrefab").objectReferenceValue;
         Assert.IsNotNull(fruitSource);
         Assert.IsTrue(fruitSource.TryGetComponent(out Building fruit));
         Assert.AreEqual("Fruit", fruit.DisplayName);
-        Call(panel, "BuySelectedItem");
+        // The GraphicRaycaster skips newly created images until their first rendered frame.
+        int deadline = Time.frameCount + 5;
+        while (purchase.image.depth < 0 && Time.frameCount < deadline)
+            yield return null;
+        var pointer = new PointerEventData(EventSystem.current)
+        {
+            position = Camera.main.WorldToScreenPoint(purchase.transform.position)
+        };
+        var hits = new System.Collections.Generic.List<RaycastResult>();
+        EventSystem.current.RaycastAll(pointer, hits);
+        Assert.IsNotEmpty(hits);
+        Assert.AreSame(purchase.gameObject, ExecuteEvents.ExecuteHierarchy(hits[0].gameObject, pointer,
+            ExecuteEvents.pointerClickHandler));
+        StringAssert.Contains("구매 확인", details.text);
         StringAssert.Contains("Fruit", details.text);
         StringAssert.Contains($"1렙 O2 {fruit.GetPurchasePriceForLevel(1)}", details.text);
         StringAssert.DoesNotContain("2렙", details.text);
         Assert.AreEqual(before, village.CurrentOxygen);
-        Call(panel, "BuySelectedItem");
+        purchase.onClick.Invoke();
         Assert.AreEqual(before - fruit.GetPurchasePriceForLevel(1), village.CurrentOxygen);
         bool placed = false;
         foreach (var path in Object.FindObjectsByType<global::Path>(FindObjectsSortMode.None))
@@ -191,16 +300,23 @@ public sealed class TycoonPointerPlayTests
         {
             int maxLevel = category == 2 ? 2 : 3;
             Call(panel, "SelectCategory", category);
+            yield return null;
+            info = panel.GetComponentInChildren<VillageShopItemInfo>().GetComponentInChildren<UnityEngine.UI.Text>();
             for (int level = 1; level <= maxLevel; level++)
             {
                 StringAssert.Contains($"{level}렙 O2", info.text);
                 Assert.AreEqual(info.text.IndexOf("O2", System.StringComparison.Ordinal),
                     info.text.LastIndexOf("O2", System.StringComparison.Ordinal), info.text);
+                Call(panel, "SelectRow", 0);
                 Call(panel, "BuySelectedItem");
                 Assert.IsFalse(panel.gameObject.activeSelf, info.text);
-                yield return null;
+                // Destruction of the previous turret completes at the end of the game frame.
+                int purchaseFrame = Time.frameCount;
+                while (Time.frameCount == purchaseFrame) yield return null;
                 shop.OpenShop();
                 Call(panel, "SelectCategory", category);
+                yield return null;
+                info = panel.GetComponentInChildren<VillageShopItemInfo>().GetComponentInChildren<UnityEngine.UI.Text>();
             }
             StringAssert.Contains("완료", info.text);
             StringAssert.DoesNotContain("O2", info.text);

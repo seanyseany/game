@@ -1,7 +1,9 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using TMPro;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.UI;
 
 [RequireComponent(typeof(BoxCollider2D))]
@@ -31,8 +33,12 @@ public sealed class VillageTownHall : MonoBehaviour
     };
     [SerializeField] private Transform visualRoot;
     [Header("Customer Satisfaction")]
-    [SerializeField, Tooltip("거래 또는 도르래 이용 완료 시 손님 위치에 1초간 표시한 뒤 0.5초 동안 투명해지며 사라지는 만족도 이모지입니다.")]
+    [SerializeField, Tooltip("거래 또는 리프트 이용 완료 위치에서 마을 점수와 함께 위로 떠오르며 사라집니다.")]
     private GameObject customerEmojiPrefab;
+    [SerializeField] private TMP_FontAsset scoreFont;
+    [SerializeField, Min(0.01f)] private float scoreTextSize = 4.2f;
+    [SerializeField] private Color scoreTextColor = new Color32(255, 243, 178, 255);
+
     [Header("Hit Feedback")]
     [SerializeField, Min(0.01f)] private float hitDuration = 0.2f;
     [SerializeField, Min(0.01f), Tooltip("회관 피격 효과가 끝난 뒤 화면 테두리가 투명해지며 사라지는 시간입니다.")]
@@ -102,10 +108,44 @@ public sealed class VillageTownHall : MonoBehaviour
         if (isActiveAndEnabled) hitRoutine = StartCoroutine(HitFeedback());
     }
 
-    public void ShowCustomerSatisfaction(CustomerBlood customer)
+    public void ShowCustomerSatisfaction(CustomerBlood customer, int score = 0)
     {
-        if (customer != null && customerEmojiPrefab != null)
-            customer.ShowSatisfactionEmoji(customerEmojiPrefab);
+        if (customer == null || !customer.isActiveAndEnabled || customerEmojiPrefab == null) return;
+
+        var emoji = Instantiate(customerEmojiPrefab, customer.transform.position, Quaternion.identity);
+        if (!emoji.TryGetComponent(out ArcadePopup popup)) popup = emoji.AddComponent<ArcadePopup>();
+        if (!emoji.TryGetComponent(out SortingGroup group)) group = emoji.AddComponent<SortingGroup>();
+        var customerGroup = customer.GetComponent<SortingGroup>();
+        group.sortingLayerID = customerGroup.sortingLayerID;
+        group.sortingOrder = Mathf.Max(400, group.sortingOrder, customerGroup.sortingOrder + 1);
+        var sprites = emoji.GetComponentsInChildren<SpriteRenderer>();
+        Bounds bounds = sprites.Length > 0 ? sprites[0].bounds : new Bounds(emoji.transform.position, Vector3.zero);
+        foreach (var sprite in sprites)
+        {
+            group.sortingOrder = Mathf.Max(group.sortingOrder, sprite.sortingOrder);
+            bounds.Encapsulate(sprite.bounds);
+        }
+
+        if (score > 0)
+        {
+            var label = new GameObject("Village Score", typeof(RectTransform)).AddComponent<TextMeshPro>();
+            // Keep font size in world units even when the emoji prefab is scaled.
+            label.transform.SetParent(emoji.transform, true);
+            if (scoreFont != null) label.font = scoreFont;
+            label.fontSize = scoreTextSize;
+            label.color = scoreTextColor;
+            label.textWrappingMode = TextWrappingModes.NoWrap;
+            label.alignment = TextAlignmentOptions.Bottom;
+            label.rectTransform.pivot = new Vector2(0.5f, 0f);
+            label.transform.SetPositionAndRotation(
+                new Vector3(bounds.center.x, bounds.max.y + 0.06f, bounds.center.z),
+                Quaternion.Euler(0f, 0f, -30f));
+            label.text = $"+{score}";
+            label.sortingLayerID = group.sortingLayerID;
+            label.sortingOrder = group.sortingOrder + 1;
+            popup.SetTextLabel(label);
+        }
+        popup.PlayRiseAndFade(holdSeconds: 0f, fadeSeconds: 0.5f, distance: 0.5f);
     }
 
     private IEnumerator HitFeedback()

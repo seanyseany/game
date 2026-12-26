@@ -204,24 +204,25 @@ public sealed class VillagePerformanceTests
         ui.enabled = false;
         ui.Open(null, turret);
         TMP_Text ammoPrice = (TMP_Text)typeof(TurretUI).GetField("ammo100Text", Private).GetValue(ui);
-        Assert.AreEqual("O2 " + turret.GetFullAmmoRefillPrice(), ammoPrice.text);
+        Assert.AreEqual($"O2 <size=90%>{turret.GetFullAmmoRefillPrice()}</size>", ammoPrice.text);
         Set(turret, "ammoCurrent", 0);
         village.SaveData.currentOxygen = 0;
         ui.Refresh();
-        Assert.AreEqual("O2 " + turret.GetFullAmmoRefillPrice(), ammoPrice.text);
+        Assert.AreEqual($"O2 <size=90%>{turret.GetFullAmmoRefillPrice()}</size>", ammoPrice.text);
         var buy = (UnityEngine.UI.Button)typeof(TurretUI).GetField("ammo100Button", Private).GetValue(ui);
-        Assert.IsFalse(buy.interactable);
+        Assert.IsTrue(buy.interactable, "Insufficient oxygen must still allow a tap for feedback.");
         village.SaveData.currentOxygen = 100;
         ui.Refresh();
-        Assert.IsTrue(buy.interactable, "Resource changes must update affordability even when the price is unchanged");
+        Assert.IsTrue(buy.interactable);
         Set(turret, "ammoCurrent", 100);
         ui.Refresh();
-        Assert.AreEqual("O2 0", ammoPrice.text);
+        Assert.IsTrue(buy.gameObject.activeInHierarchy);
         Assert.IsFalse(buy.interactable);
-        ui.Close();
         Set(turret, "ammoCurrent", 0);
-        ui.Open(null, turret);
-        Assert.AreEqual("O2 " + turret.GetFullAmmoRefillPrice(), ammoPrice.text);
+        ui.Refresh();
+        Assert.IsTrue(buy.interactable);
+        Assert.IsTrue(buy.gameObject.activeInHierarchy);
+        Assert.AreEqual($"O2 <size=90%>{turret.GetFullAmmoRefillPrice()}</size>", ammoPrice.text);
     }
 
     private static Turret CreateTurret()

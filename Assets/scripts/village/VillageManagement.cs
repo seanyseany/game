@@ -122,6 +122,7 @@ public partial class VillageManagement : MonoBehaviour
         public int lifetimeArcadeEnergyEarned = 0;
         public int pendingArcadeOxygen;
         public int pendingArcadeEnergy;
+        public long pendingArcadeVillageScore;
         public string lastSavedUtc = string.Empty;
     }
 
@@ -240,7 +241,8 @@ public partial class VillageManagement : MonoBehaviour
     public IReadOnlyList<string> OwnedWhiteBloodCellIds => saveData.ownedWhiteBloodCellIds;
     public IReadOnlyList<ArcadePlayerEntry> ArcadePlayers => arcadePlayers;
     public bool IsRestoreInProgress => restoreInProgress;
-    private bool HasPendingArcadeRewards => saveData.pendingArcadeOxygen > 0 || saveData.pendingArcadeEnergy > 0;
+    private bool HasPendingArcadeRewards => saveData.pendingArcadeOxygen > 0 ||
+        saveData.pendingArcadeEnergy > 0 || saveData.pendingArcadeVillageScore > 0;
 
     public static VillageManagement EnsureInstance()
     {
@@ -422,6 +424,7 @@ public partial class VillageManagement : MonoBehaviour
         saveData.lifetimeArcadeEnergyEarned = 0;
         saveData.pendingArcadeOxygen = 0;
         saveData.pendingArcadeEnergy = 0;
+        saveData.pendingArcadeVillageScore = 0;
         saveData.lastSavedUtc = string.Empty;
         saveData.boxInventories?.Clear();
 
@@ -486,7 +489,7 @@ public partial class VillageManagement : MonoBehaviour
         FlushPendingSave();
     }
 
-    internal void QueueArcadeResults(int oxygenReward, int energyReward)
+    internal void QueueArcadeResults(int oxygenReward, int energyReward, long villageScoreReward)
     {
         oxygenReward = Mathf.Max(0, oxygenReward);
         energyReward = Mathf.Max(0, energyReward);
@@ -500,6 +503,7 @@ public partial class VillageManagement : MonoBehaviour
         if (awardArcadeEnergyToCurrentEnergy)
             saveData.pendingArcadeEnergy = (int)Math.Min(int.MaxValue, (long)saveData.pendingArcadeEnergy + energyReward);
 
+        saveData.pendingArcadeVillageScore += Math.Clamp(villageScoreReward, 0L, long.MaxValue - saveData.pendingArcadeVillageScore);
         SaveAndBroadcast(SaveMode.Immediate);
     }
 
@@ -511,6 +515,9 @@ public partial class VillageManagement : MonoBehaviour
         saveData.currentEnergy = (int)Math.Min(saveData.energyCapacity, (long)saveData.currentEnergy + saveData.pendingArcadeEnergy);
         saveData.pendingArcadeOxygen = 0;
         saveData.pendingArcadeEnergy = 0;
+        long villageScore = saveData.pendingArcadeVillageScore;
+        saveData.pendingArcadeVillageScore = 0;
+        ApplyVillageScore(villageScore);
         SaveAndBroadcast(SaveMode.Immediate);
         NotifyAllResourceSnapshots();
     }
@@ -1463,6 +1470,7 @@ public partial class VillageManagement : MonoBehaviour
         saveData.currentEnergy = Mathf.Clamp(saveData.currentEnergy, 0, saveData.energyCapacity);
         saveData.pendingArcadeOxygen = Mathf.Max(0, saveData.pendingArcadeOxygen);
         saveData.pendingArcadeEnergy = Mathf.Max(0, saveData.pendingArcadeEnergy);
+        saveData.pendingArcadeVillageScore = Math.Max(0L, saveData.pendingArcadeVillageScore);
         saveData.emergencyDifficulty = Mathf.Clamp(saveData.emergencyDifficulty, 1, 26);
 
         if (saveData.buildings == null)

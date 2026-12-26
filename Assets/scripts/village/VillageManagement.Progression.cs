@@ -84,17 +84,22 @@ public partial class VillageManagement
     public void AddVillageScore(int amount)
     {
         if (amount <= 0) return;
+        bool leveledUp = ApplyVillageScore(amount);
+        SaveAndBroadcast(leveledUp ? SaveMode.Immediate : SaveMode.Delayed);
+    }
+
+    private bool ApplyVillageScore(long amount)
+    {
+        if (amount <= 0) return false;
         saveData.villageScore = saveData.villageScore > long.MaxValue - amount
             ? long.MaxValue : saveData.villageScore + amount;
         int previousLevel = VillageLevel;
         NormalizeVillageProgress(saveData);
 
-        if (VillageLevel != previousLevel)
-        {
-            saveData.emergencyDifficulty = VillageLevel;
-            EmergencyDifficultyChanged?.Invoke(EmergencyDifficulty);
-        }
-        SaveAndBroadcast(VillageLevel != previousLevel ? SaveMode.Immediate : SaveMode.Delayed);
+        if (VillageLevel == previousLevel) return false;
+        saveData.emergencyDifficulty = VillageLevel;
+        EmergencyDifficultyChanged?.Invoke(EmergencyDifficulty);
+        return true;
     }
 
     public void RemoveVillageScore(int amount)

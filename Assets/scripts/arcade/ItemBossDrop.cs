@@ -8,6 +8,11 @@ public class ItemBossDrop : MonoBehaviour
     private const float DropSpacing = 0.85f;
     private const float DefaultScrollSpeed = 3.5f;
     private const float ScrollStallDelay = 0.5f;
+    private const float DespawnX = -13f;
+
+    [SerializeField, Tooltip("산소 전용 묶음은 O2와 ItemBossDrop이 직접 초기화합니다.")]
+    private bool oxygenGroup;
+    internal bool IsOxygenGroup => oxygenGroup;
 
     private readonly List<MonoBehaviour> pickups = new List<MonoBehaviour>();
     private readonly List<MonoBehaviour> playingPickups = new List<MonoBehaviour>();
@@ -32,7 +37,7 @@ public class ItemBossDrop : MonoBehaviour
 
     private void Awake()
     {
-        pickupColliders = GetComponentsInChildren<Collider2D>(true);
+        pickupColliders = System.Array.FindAll(GetComponentsInChildren<Collider2D>(true), c => c.isTrigger);
         mover = GetComponent<Mover>();
         obstacleMover = GetComponent<ObstacleMover>();
 
@@ -55,13 +60,15 @@ public class ItemBossDrop : MonoBehaviour
             if (behaviour is O2 || behaviour is Mana || behaviour is holyMana)
                 pickups.Add(behaviour);
         }
+        playingPickups.Capacity = pickups.Count;
+        retiredChildren.Capacity = pickups.Count;
     }
 
     internal static void Place(GameObject item, Vector3 position, int dropIndex)
     {
         // Collectibles such as Holy Mana can deactivate themselves during pool reset.
-        item.transform.position = position;
-        item.SetActive(true);
+        if (item.transform.position != position) item.transform.position = position;
+        if (!item.activeSelf) item.SetActive(true);
         var drop = item.GetComponent<ItemBossDrop>() ?? item.AddComponent<ItemBossDrop>();
         drop.previousX = position.x;
         drop.stalledFor = 0f;
@@ -69,7 +76,7 @@ public class ItemBossDrop : MonoBehaviour
         drop.releaseSpeed = dropIndex * DropSpacing / ReleaseDuration;
         drop.ResetPickups();
         drop.ResetPhysicsBodies();
-        drop.SetPickupEnabled(false);
+        if (!drop.oxygenGroup) drop.SetPickupEnabled(false);
     }
 
     private void ResetPhysicsBodies()
@@ -80,12 +87,14 @@ public class ItemBossDrop : MonoBehaviour
             if (body == null)
                 continue;
 
-            Transform bodyTransform = body.transform;
-            if (bodyTransform != transform)
-                bodyTransform.SetLocalPositionAndRotation(state.localPosition, state.localRotation);
-
-            body.position = bodyTransform.position;
-            body.rotation = bodyTransform.eulerAngles.z;
+            if (!oxygenGroup)
+            {
+                Transform bodyTransform = body.transform;
+                if (bodyTransform != transform)
+                    bodyTransform.SetLocalPositionAndRotation(state.localPosition, state.localRotation);
+                body.position = bodyTransform.position;
+                body.rotation = bodyTransform.eulerAngles.z;
+            }
             body.constraints = state.constraints;
             body.linearVelocity = Vector2.zero;
             body.angularVelocity = 0f;
@@ -144,6 +153,14 @@ public class ItemBossDrop : MonoBehaviour
         if (gameObject.activeInHierarchy)
             return;
 
+        // Restore poses while inactive so physics registers each child at its final position on activation.
+        if (oxygenGroup)
+        {
+            foreach (DropBody state in physicsBodies)
+                if (state.body != null)
+                    state.body.transform.SetLocalPositionAndRotation(state.localPosition, state.localRotation);
+        }
+
         // Restore the children's active flags while the whole group is still pooled.
         foreach (GameObject child in retiredChildren)
         {
@@ -153,20 +170,27 @@ public class ItemBossDrop : MonoBehaviour
         retiredChildren.Clear();
     }
 
+    private static bool IsOutsideDespawnBounds(Vector3 position) =>
+        position.x <= DespawnX || ItemBoss.IsOutsideVerticalBounds(position.y);
+
     private void Update()
     {
-        Vector3 position = transform.position;
-        bool shouldReturn = physicsBodies.Count == 0 ? ItemBoss.IsOutsideDespawnBounds(position) : RetireEscapedBodies();
-        if (shouldReturn)
-        {
-            playingPickups.RemoveAll(pickup => pickup == null || !pickup.isActiveAndEnabled);
-            if (playingPickups.Count == 0)
-                ReturnToPool();
+        bool shouldReturn = physicsBodies.Count == 0 ? UpdateStandaloneDrop() : RetireEscapedBodies();
+        if (!shouldReturn)
             return;
-        }
 
-        if (physicsBodies.Count != 0 || RageTransformFreezeController.ShouldSkipGameplayFrame())
-            return;
+        playingPickups.RemoveAll(pickup => pickup == null || !pickup.isActiveAndEnabled);
+        if (playingPickups.Count == 0)
+            ReturnToPool();
+    }
+
+    private bool UpdateStandaloneDrop()
+    {
+        Vector3 position = transform.position;
+        if (IsOutsideDespawnBounds(position))
+            return true;
+        if (RageTransformFreezeController.ShouldSkipGameplayFrame())
+            return false;
 
         float deltaTime = Time.deltaTime;
         float stageSpeed = GetStageSpeed();
@@ -191,6 +215,7 @@ public class ItemBossDrop : MonoBehaviour
             transform.position = position;
         }
         previousX = x;
+        return x <= DespawnX;
     }
 
     private void FixedUpdate()
@@ -239,7 +264,7 @@ public class ItemBossDrop : MonoBehaviour
                 continue;
 
             Transform bodyTransform = body.transform;
-            if (!ItemBoss.IsOutsideDespawnBounds(bodyTransform.position) || HasPlayingPickup(bodyTransform))
+            if (!IsOutsideDespawnBounds(bodyTransform.position) || HasPlayingPickup(bodyTransform))
             {
                 hasRemainingBody = true;
                 continue;
@@ -288,7 +313,7 @@ public class ItemBossDrop : MonoBehaviour
     {
         foreach (Collider2D pickupCollider in pickupColliders)
         {
-            if (pickupCollider != null && pickupCollider.isTrigger)
+            if (pickupCollider != null)
                 pickupCollider.enabled = active;
         }
     }

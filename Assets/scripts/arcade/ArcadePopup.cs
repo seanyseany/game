@@ -16,6 +16,7 @@ public class ArcadePopup : MonoBehaviour
     private SpriteRenderer[] sprites;
     private Color[] colors;
     private TMP_Text textLabel;
+    private float textAlpha;
     private Vector3 fullScale;
     private Vector3 origin;
     private Transform followTarget;
@@ -26,7 +27,11 @@ public class ArcadePopup : MonoBehaviour
 
     public bool IsEmoji => animationType == AnimationType.Emoji;
 
-    internal void SetTextLabel(TMP_Text label) => textLabel = label;
+    internal void SetTextLabel(TMP_Text label)
+    {
+        textLabel = label;
+        textAlpha = label.alpha;
+    }
 
     private void Awake()
     {
@@ -49,6 +54,23 @@ public class ArcadePopup : MonoBehaviour
             ? fullScale * scaleMultiplier
             : Vector3.zero;
         SetAlpha(1f);
+    }
+
+    internal void PlayRiseAndFade(float holdSeconds, float fadeSeconds, float distance)
+    {
+        holdDuration = holdSeconds;
+        disappearDuration = fadeSeconds;
+        riseDistance = distance;
+        PlayRiseAndFade();
+    }
+
+    internal void PlayRiseAndFade()
+    {
+        animationType = AnimationType.Text;
+        Play(transform.position);
+        // Start at full size so an offset sprite stays at its authored position.
+        elapsed = Mathf.Max(0.01f, growDuration);
+        transform.localScale = fullScale;
     }
 
     internal void PlayScreenBanner(Camera camera)
@@ -140,7 +162,7 @@ public class ArcadePopup : MonoBehaviour
 
     private void SetAlpha(float alpha)
     {
-        if (textLabel != null) textLabel.alpha = alpha;
+        if (textLabel != null) textLabel.alpha = textAlpha * alpha;
         for (int i = 0; i < sprites.Length; i++)
         {
             if (sprites[i] == null) continue;

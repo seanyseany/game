@@ -57,8 +57,16 @@ public class GameData : MonoBehaviour
     private int runScore = 0;
     private float runScoreElapsed;
     private int o2Score = 0;
+    public long ArcadeVillageScore { get; private set; }
     private int bestScore;
     private bool bestScoreClearedThisRun;
+
+    internal enum VillageScoreSource { Escalator, Monster, Obstacle }
+
+    [Header("Village Score Feedback")]
+    [SerializeField] private ArcadePopup escalatorScorePrefab;
+    [SerializeField] private ArcadePopup monsterScorePrefab;
+    [SerializeField] private ArcadePopup obstacleScorePrefab;
 
     public static System.Action OnRageStart;
     public static System.Action OnRageEnd;
@@ -747,6 +755,7 @@ public class GameData : MonoBehaviour
         runScore = 0;
         runScoreElapsed = 0f;
         o2Score = 0;
+        ArcadeVillageScore = 0;
         bestScoreClearedThisRun = false;
 
         MachineGunObstacle.ClearAllSpawnedObstacles();
@@ -988,7 +997,7 @@ public class GameData : MonoBehaviour
         if (villageManagement == null)
             return;
 
-        villageManagement.QueueArcadeResults(GetO2Score(), GetCleanScore());
+        villageManagement.QueueArcadeResults(GetO2Score(), GetCleanScore(), ArcadeVillageScore);
     }
 
     private IEnumerator GameOverSlowStop()
@@ -1021,6 +1030,25 @@ public class GameData : MonoBehaviour
             ui.Show();
 
         gameOverUiRoutine = null;
+    }
+
+    internal static void AwardVillageScore(VillageScoreSource source, int amount, Vector3 position)
+    {
+        GameData data = Instance;
+        if (data == null || amount <= 0 || data.gameOver || data.IsResetting ||
+            data.awaitingAdContinue || data.arcadeRewardsGranted)
+            return;
+
+        data.ArcadeVillageScore += amount;
+        ArcadePopup prefab = source switch
+        {
+            VillageScoreSource.Escalator => data.escalatorScorePrefab,
+            VillageScoreSource.Monster => data.monsterScorePrefab,
+            VillageScoreSource.Obstacle => data.obstacleScorePrefab,
+            _ => null
+        };
+        if (prefab != null)
+            Instantiate(prefab, position, Quaternion.identity).PlayRiseAndFade();
     }
 
     public void AddO2(int amount = 1) => o2Score = Mathf.Max(0, o2Score + amount);

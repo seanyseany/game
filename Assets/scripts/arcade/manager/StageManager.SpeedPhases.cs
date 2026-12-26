@@ -394,8 +394,6 @@ public partial class StageManager
     {
         forceNormalPhaseAfterSpeedPhase = false;
         int stage = GetCurrentPhaseStage();
-        if (stage != TestPhaseStage)
-            TryRollStage1BackgroundChange();
         var normals = new List<GameObject>();
         AddAvailableNormalPrefabs(normals, GetPhasePrefabsForStage(stage), allowMachineGunStage: false);
         normals.RemoveAll(prefab => prefab.CompareTag(MiniBossStageTag) || prefab.GetComponent<speedPhases>() != null);

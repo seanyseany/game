@@ -334,7 +334,7 @@ public sealed class CustomerSurprisePlayTests
         Sprite surprise = Get<Sprite>(customer, "surpriseSprite");
         Assert.IsNotNull(surprise);
         hall.ShowCustomerSatisfaction(customer);
-        GameObject satisfaction = Get<GameObject>(customer, "satisfactionEmojiInstance");
+        var satisfaction = Object.FindFirstObjectByType<ArcadePopup>();
         Assert.IsNotNull(satisfaction);
         var popups = Object.FindObjectsByType<ArcadePopup>(FindObjectsSortMode.None);
 
@@ -343,8 +343,8 @@ public sealed class CustomerSurprisePlayTests
         CollectionAssert.AreEquivalent(popups, Object.FindObjectsByType<ArcadePopup>(FindObjectsSortMode.None));
         yield return WaitForGameSeconds(SurpriseDuration + 0.05f);
         Assert.AreSame(walking, renderer.sprite);
-        Assert.AreSame(satisfaction, Get<GameObject>(customer, "satisfactionEmojiInstance"));
-        Assert.AreEqual(1f, satisfaction.GetComponentInChildren<SpriteRenderer>().color.a);
+        Assert.AreSame(satisfaction, Object.FindFirstObjectByType<ArcadePopup>());
+        Assert.That(satisfaction.GetComponentInChildren<SpriteRenderer>().color.a, Is.GreaterThan(0f).And.LessThan(1f));
         Assert.AreEqual(scoreBefore, village.VillageScore);
 
         Set(customer, "surpriseSprite", null);
@@ -352,9 +352,9 @@ public sealed class CustomerSurprisePlayTests
         Assert.IsNull(Get<Coroutine>(customer, "surpriseRoutine"));
         Assert.AreSame(walking, renderer.sprite);
         root.SetActive(false);
-        Assert.IsFalse(satisfaction.activeSelf);
+        Assert.IsTrue(satisfaction.gameObject.activeSelf);
         root.SetActive(true);
-        Assert.IsNull(Get<GameObject>(customer, "satisfactionEmojiInstance"));
+        Assert.AreSame(satisfaction, Object.FindFirstObjectByType<ArcadePopup>());
         Object.Destroy(root);
     }
 

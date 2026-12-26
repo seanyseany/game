@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -11,7 +10,9 @@ public class AnimatorAutoDespawn : MonoBehaviour
     [SerializeField] private string poolTag = "";
     [SerializeField] private float fallbackLifetime = 1f;
 
-    private Coroutine despawnRoutine;
+    private Playback playback;
+    private int startFrame;
+    private float despawnAt;
     private bool waitForPlayback;
 
     private void Awake()
@@ -22,19 +23,9 @@ public class AnimatorAutoDespawn : MonoBehaviour
 
     private void OnEnable()
     {
-        if (despawnRoutine != null)
-            StopCoroutine(despawnRoutine);
-
-        despawnRoutine = StartCoroutine(CoDespawnAfterAnimation());
-    }
-
-    private void OnDisable()
-    {
-        if (despawnRoutine != null)
-        {
-            StopCoroutine(despawnRoutine);
-            despawnRoutine = null;
-        }
+        startFrame = Time.frameCount;
+        despawnAt = -1f;
+        playback = default;
     }
 
     public void ConfigurePooling(bool enablePool, string tag)
@@ -55,57 +46,59 @@ public class AnimatorAutoDespawn : MonoBehaviour
             animator.speed = 1f;
     }
 
-    private IEnumerator CoDespawnAfterAnimation()
+    private void LateUpdate()
     {
-        yield return null;
+        if (Time.frameCount == startFrame) return;
 
         if (waitForPlayback && targetAnimator != null && targetAnimator.runtimeAnimatorController != null)
-            yield return WaitForAnimationToFinish(targetAnimator, fallbackLifetime);
-        else
         {
-            yield return new WaitForSeconds(Mathf.Max(0.01f, GetAnimationDuration()));
+            if (playback.Finished(targetAnimator, fallbackLifetime)) Despawn();
+            return;
         }
 
-        despawnRoutine = null;
-        Despawn();
+        if (despawnAt < 0f)
+            despawnAt = Time.time + Mathf.Max(0.01f, GetAnimationDuration());
+        else if (Time.time >= despawnAt)
+            Despawn();
     }
 
-    internal static IEnumerator WaitForAnimationToFinish(Animator animator, float fallbackLifetime,
-        AnimationClip expectedClip = null, int idleStateHash = 0)
+    // Keep progress on the pooled object instead of starting a pair of coroutines per effect.
+    internal struct Playback
     {
-        float stallLimit = Mathf.Max(0.5f, fallbackLifetime);
-        float stalledFor = 0f;
-        float lastProgress = -1f;
-        int playbackState = 0;
+        private float stalledFor;
+        private float lastProgress;
+        private int playbackState;
 
-        while (stalledFor < stallLimit)
+        internal bool Finished(Animator animator, float fallbackLifetime,
+            AnimationClip expectedClip = null, int idleStateHash = 0)
         {
-            yield return null;
-            if (RageTransformFreezeController.IsGameplayPauseActive)
-                continue;
-
+            if (RageTransformFreezeController.IsGameplayPauseActive) return false;
             if (animator == null || !animator.isActiveAndEnabled || animator.runtimeAnimatorController == null)
-                yield break;
+                return true;
 
             AnimatorStateInfo state = animator.GetCurrentAnimatorStateInfo(0);
             if (playbackState == 0 && state.length > 0f && state.fullPathHash != idleStateHash &&
                 (expectedClip == null || IsPlayingClip(animator, expectedClip)))
+            {
                 playbackState = state.fullPathHash;
+                lastProgress = -1f;
+            }
 
             if (playbackState != 0)
             {
                 if (state.fullPathHash != playbackState || state.normalizedTime >= 1f)
-                    yield break;
+                    return true;
 
                 if (state.normalizedTime > lastProgress)
                 {
                     lastProgress = state.normalizedTime;
                     stalledFor = 0f;
-                    continue;
+                    return false;
                 }
             }
 
             stalledFor += Time.deltaTime;
+            return stalledFor >= Mathf.Max(0.5f, fallbackLifetime);
         }
     }
 
@@ -130,11 +123,10 @@ public class AnimatorAutoDespawn : MonoBehaviour
         if (targetAnimator == null)
             return fallbackLifetime;
 
-        AnimatorClipInfo[] clips = targetAnimator.GetCurrentAnimatorClipInfo(0);
-        if (clips != null && clips.Length > 0 && clips[0].clip != null)
-            return clips[0].clip.length;
-
-        return fallbackLifetime;
+        targetAnimator.GetCurrentAnimatorClipInfo(0, CurrentClips);
+        AnimationClip clip = CurrentClips.Count > 0 ? CurrentClips[0].clip : null;
+        CurrentClips.Clear();
+        return clip != null ? clip.length : fallbackLifetime;
     }
 
     private void Despawn()

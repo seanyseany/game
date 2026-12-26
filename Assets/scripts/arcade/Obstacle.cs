@@ -6,6 +6,7 @@ public class Obstacle : MonoBehaviour, IReinitializeOnEnable
     private static readonly int DieTrigger = Animator.StringToHash("Die");
 
     public Animator anim;   // Animator (Idle/Move + Die 포함)
+    [SerializeField, Min(0)] private int villageScore = 200;
     private const float DestroyAnimationDuration = 0.5f;
     private const float OffscreenHitProtectionMargin = 0.25f;
 
@@ -155,20 +156,22 @@ public class Obstacle : MonoBehaviour, IReinitializeOnEnable
         Die();
     }
 
-    public void TriggerDestroySequence()
+    public void TriggerDestroySequence(bool awardVillageScore = true)
     {
         if (!CanReactToHit())
             return;
 
-        Die();
+        Die(awardVillageScore);
     }
 
-    private void Die()
+    private void Die(bool awardVillageScore = true)
     {
         if (destroyed)
             return;
 
         destroyed = true;
+        if (awardVillageScore)
+            GameData.AwardVillageScore(GameData.VillageScoreSource.Obstacle, villageScore, transform.position);
 
         if (machineGunNotifier != null)
             machineGunNotifier.NotifyDestroyTriggered();

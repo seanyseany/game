@@ -4,6 +4,7 @@ public class Escalator : MonoBehaviour, IReinitializeOnEnable
 {
     [Header("Hit Settings")]
     [Min(1)] public int hitCount = 1;
+    [SerializeField, Min(0)] private int villageScore = 20;
 
     [Header("Explosion Sprites")]
     public Sprite[] breakSprites;       // Inspector에서 순서대로 3개 넣기
@@ -132,6 +133,7 @@ public class Escalator : MonoBehaviour, IReinitializeOnEnable
     {
         if (isBreaking) yield break;
         isBreaking = true;
+        GameData.AwardVillageScore(GameData.VillageScoreSource.Escalator, villageScore, transform.position);
 
         // ✅ 바로 충돌/물리 작용 제거
         if (col != null) col.enabled = false;

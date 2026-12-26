@@ -8,7 +8,6 @@ using UnityEngine;
 public sealed class MutantTrigger : MonoBehaviour
 {
     private const double RiseSeconds = 2.0;
-    private const int VillageScorePerCycle = 10;
     private const float DefaultCycleTimeLimit = 40f;
 
     private enum MutantPercent
@@ -49,8 +48,6 @@ public sealed class MutantTrigger : MonoBehaviour
 
     private sealed class ActiveWave
     {
-        private readonly int scorePerKill;
-        private readonly int extraScoreKills;
         private readonly float timeLimit;
         private readonly float eliminationTime;
         public readonly int total;
@@ -69,18 +66,15 @@ public sealed class MutantTrigger : MonoBehaviour
             this.timeLimit = timeLimit;
             this.eliminationTime = eliminationTime;
             bossesToSpawn = bosses;
-            scorePerKill = VillageScorePerCycle / total;
-            extraScoreKills = VillageScorePerCycle % total;
         }
 
-        public int RecordKill(int bonusVillageScore, out bool clearedInTime)
+        public int RecordKill(int killScore, int bonusVillageScore, out bool clearedInTime)
         {
             Defeated++;
-            int score = scorePerKill + (Defeated <= extraScoreKills ? 1 : 0);
             clearedInTime = Defeated == total && eliminationTime > 0f && Elapsed <= eliminationTime;
-            if (clearedInTime)
-                score += Mathf.Clamp(bonusVillageScore, 0, int.MaxValue - VillageScorePerCycle);
-            return score;
+            return clearedInTime
+                ? killScore + Mathf.Clamp(bonusVillageScore, 0, int.MaxValue - killScore)
+                : killScore;
         }
     }
 
@@ -305,15 +299,16 @@ public sealed class MutantTrigger : MonoBehaviour
                 // The grounded capsule senses the aim even when the shot can pass below the mutant.
                 if (hit == null || hit != target.customer.ShotCollider) continue;
                 Vector3 position = hit.transform.position;
+                Pose scorePose = target.customer.ScorePose;
                 int previousHits = target.hitCount;
                 bool killed = target.customer.TryDestroyMutant(ref target.hitCount);
                 hitMutant |= target.hitCount != previousHits;
                 if (killed)
                 {
                     targets.RemoveAt(i);
-                    int score = activeWave.RecordKill(bonusVillageScore, out bool clearedInTime);
+                    int score = activeWave.RecordKill(target.customer.VillageScorePerKill, bonusVillageScore, out bool clearedInTime);
                     VillageManagement.EnsureInstance().AddVillageScore(score);
-                    ShowKillFeedback(position, score, activeWave.Defeated);
+                    ShowKillFeedback(position, scorePose, target.customer.ScoreTextColor, score, activeWave.Defeated);
                     if (clearedInTime && allClearFeedback != null && Camera.main is Camera camera)
                         Instantiate(allClearFeedback, camera.transform, false).PlayScreenBanner(camera);
                 }
@@ -325,7 +320,7 @@ public sealed class MutantTrigger : MonoBehaviour
         return hitMutant;
     }
 
-    private void ShowKillFeedback(Vector3 position, int score, int defeatedCount)
+    private void ShowKillFeedback(Vector3 position, Pose scorePose, Color scoreColor, int score, int defeatedCount)
     {
         ArcadePopup prefab = defeatedCount switch
         {
@@ -333,39 +328,36 @@ public sealed class MutantTrigger : MonoBehaviour
             2 => perfectFeedback,
             _ => cleanFeedback
         };
-        if (prefab == null && scoreFont == null) return;
-
-        ArcadePopup popup = prefab != null ? Instantiate(prefab, position, Quaternion.identity)
-            : new GameObject("Mutant Score Feedback").AddComponent<ArcadePopup>();
-        popup.transform.position = position;
-        SpriteRenderer[] sprites = popup.GetComponentsInChildren<SpriteRenderer>();
-        Bounds bounds = sprites.Length > 0 ? sprites[0].bounds : new Bounds(position, Vector3.zero);
+        int textSortingLayer = 0;
         int textSortingOrder = 401;
-        foreach (SpriteRenderer sprite in sprites)
+        if (prefab != null)
         {
-            sprite.sortingOrder = Mathf.Max(400, sprite.sortingOrder);
-            textSortingOrder = Mathf.Max(textSortingOrder, sprite.sortingOrder + 1);
-            bounds.Encapsulate(sprite.bounds);
+            var popup = Instantiate(prefab, position, Quaternion.identity);
+            var sprites = popup.GetComponentsInChildren<SpriteRenderer>();
+            if (sprites.Length > 0) textSortingLayer = sprites[0].sortingLayerID;
+            foreach (SpriteRenderer sprite in sprites)
+            {
+                sprite.sortingOrder = Mathf.Max(400, sprite.sortingOrder);
+                textSortingOrder = Mathf.Max(textSortingOrder, sprite.sortingOrder + 1);
+            }
+            popup.Play(position);
         }
 
-        if (scoreFont != null)
-        {
-            var labelObject = new GameObject("Village Score", typeof(RectTransform));
-            labelObject.transform.SetParent(popup.transform, false);
-            var label = labelObject.AddComponent<TextMeshPro>();
-            label.font = scoreFont;
-            label.fontSize = 4.2f;
-            label.color = new Color32(255, 243, 178, 255);
-            label.alignment = TextAlignmentOptions.Bottom;
-            label.rectTransform.pivot = new Vector2(0.5f, 0f);
-            label.rectTransform.sizeDelta = new Vector2(8f, 1.5f);
-            label.text = $"+{score}";
-            label.transform.position = new Vector3(bounds.center.x, bounds.max.y + 0.06f, position.z);
-            MeshRenderer textRenderer = label.GetComponent<MeshRenderer>();
-            if (sprites.Length > 0) textRenderer.sortingLayerID = sprites[0].sortingLayerID;
-            textRenderer.sortingOrder = textSortingOrder;
-            popup.SetTextLabel(label);
-        }
-        popup.Play(position);
+        if (scoreFont == null) return;
+
+        // Grow around the kill-time marker, independently of the emoji's scale.
+        var label = new GameObject("Village Score", typeof(RectTransform)).AddComponent<TextMeshPro>();
+        label.transform.rotation = scorePose.rotation;
+        label.font = scoreFont;
+        label.fontSize = 4.2f;
+        label.color = scoreColor;
+        label.alignment = TextAlignmentOptions.Center;
+        label.textWrappingMode = TextWrappingModes.NoWrap;
+        label.text = $"+{score}";
+        label.sortingLayerID = textSortingLayer;
+        label.sortingOrder = textSortingOrder;
+        var scorePopup = label.gameObject.AddComponent<ArcadePopup>();
+        scorePopup.SetTextLabel(label);
+        scorePopup.Play(scorePose.position);
     }
 }

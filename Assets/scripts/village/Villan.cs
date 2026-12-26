@@ -43,6 +43,8 @@ public class Villan : MonoBehaviour
     [FormerlySerializedAs("baseMoveSpeed")]
     [SerializeField] private float moveSpeed = 2f;
     [SerializeField] private int hitCount = 1;
+    [SerializeField, Min(1), Tooltip("일반 공격과 별도로 처치에 필요한 스나이퍼 명중 횟수")]
+    private int sniperHitCount = 1;
     [SerializeField, Min(0), Tooltip("마을회관 충돌 시 감소시키는 마을 점수")]
     private int villageScoreDamage = 1;
     [SerializeField] private SpriteRenderer spriteRenderer;
@@ -55,6 +57,7 @@ public class Villan : MonoBehaviour
     private Rigidbody2D body;
     private Villan sourcePrefab;
     private int currentHitCount;
+    private int currentSniperHitCount;
     private float currentMoveSpeed;
     private int routeIndex;
     private bool dead;
@@ -154,18 +157,23 @@ public class Villan : MonoBehaviour
 
         transform.localScale = originalLocalScale;
         currentHitCount = Mathf.Max(1, hitCount);
+        currentSniperHitCount = Mathf.Max(1, sniperHitCount);
         currentMoveSpeed = Mathf.Max(0.2f, moveSpeed);
         ApplySpawnSortingOrderOffset();
     }
 
-    public bool TakeDamage(int amount)
+    public bool TakeDamage(int amount) => ApplyDamage(ref currentHitCount, amount);
+
+    internal bool TakeSniperHit() => ApplyDamage(ref currentSniperHitCount, 1);
+
+    private bool ApplyDamage(ref int remaining, int amount)
     {
         if (dead || returningToPool || !isActiveAndEnabled)
             return false;
 
         ShowHitFlash();
-        currentHitCount = Mathf.Max(0, currentHitCount - Mathf.Max(1, amount));
-        if (currentHitCount <= 0)
+        remaining = Mathf.Max(0, remaining - Mathf.Max(1, amount));
+        if (remaining == 0)
             StartCoroutine(DieRoutine());
         return true;
     }

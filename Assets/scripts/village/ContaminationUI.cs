@@ -11,23 +11,26 @@ public sealed class ContaminationUI : MonoBehaviour
 
     [Header("Entrance and Exit")]
     [FormerlySerializedAs("dropDuration")]
-    [SerializeField, Min(0.01f), Tooltip("화면 오른쪽에서 들어오거나 오른쪽으로 빠져나가는 시간(초)")]
+    [SerializeField, Min(0.01f), Tooltip("화면 위에서 내려오거나 위로 빠져나가는 시간(초)")]
     private float slideDuration = 0.16f;
-    [SerializeField, Min(0f), Tooltip("목표 지점을 지나 왼쪽으로 더 이동하는 거리")]
+    [SerializeField, Min(0f), Tooltip("목표 지점을 지나 더 내려가는 거리")]
     private float overshoot = 18f;
-    [SerializeField, Min(0.01f), Tooltip("등장 후 제자리로 돌아오거나 퇴장 직전 왼쪽으로 살짝 이동하는 시간(초)")]
+    [SerializeField, Min(0.01f), Tooltip("등장 후 제자리로 돌아오거나 퇴장 직전 살짝 내려가는 시간(초)")]
     private float settleDuration = 0.12f;
 
     private MutantTrigger source;
     private RectTransform panel;
     private CanvasGroup group;
     private Vector2 restPosition;
+    private float bottomY;
     private float motionTime;
 
     private void OnEnable()
     {
         panel = (RectTransform)transform;
         restPosition = panel.anchoredPosition;
+        // Some child graphics extend below the panel's own rect.
+        bottomY = RectTransformUtility.CalculateRelativeRectTransformBounds(panel).min.y;
         group = GetComponent<CanvasGroup>();
         group.blocksRaycasts = false;
         source = GetComponent<MutantTrigger>();
@@ -73,21 +76,21 @@ public sealed class ContaminationUI : MonoBehaviour
         // Keep the gauge's left edge fixed as time runs out.
         if (active) timeGauge.localScale = new Vector3(remaining, 1f, 1f);
         if (motionTime == duration && panel.anchoredPosition == restPosition) return;
-        float x = restPosition.x;
+        float y = restPosition.y;
         if (motionTime < slideDuration)
         {
-            // Start with the panel's left edge at the right edge of CanvasDynamic.
+            // Start with the lowest graphic at the top edge of CanvasDynamic.
             var parent = (RectTransform)panel.parent;
-            float anchorX = Mathf.Lerp(panel.anchorMin.x, panel.anchorMax.x, panel.pivot.x);
-            float start = parent.rect.width * (1f - anchorX) - panel.rect.xMin * panel.localScale.x;
+            float anchorY = Mathf.Lerp(panel.anchorMin.y, panel.anchorMax.y, panel.pivot.y);
+            float start = parent.rect.height * (1f - anchorY) - bottomY * panel.localScale.y;
             float t = motionTime / slideDuration;
-            x = Mathf.Lerp(start, restPosition.x - overshoot, t * t);
+            y = Mathf.Lerp(start, restPosition.y - overshoot, t * t);
         }
         else if (motionTime < duration)
         {
             float t = (motionTime - slideDuration) / settleDuration;
-            x -= overshoot * (1f - t) * (1f - t);
+            y -= overshoot * (1f - t) * (1f - t);
         }
-        panel.anchoredPosition = new Vector2(x, restPosition.y);
+        panel.anchoredPosition = new Vector2(restPosition.x, y);
     }
 }

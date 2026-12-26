@@ -205,6 +205,24 @@ public sealed class VillageProgressionTests
     }
 
     [Test]
+    public void ArcadeVillageScoreSurvivesRetriesAndReloadAndLevelsUpOnceOnArrival()
+    {
+        Call(village, "QueueArcadeResults", 0, 0, 20L);
+        Call(village, "QueueArcadeResults", 0, 0, 300L);
+        Assert.AreEqual(0L, village.VillageScore);
+        var restored = JsonUtility.FromJson<VillageManagement.VillageSaveData>(JsonUtility.ToJson(village.SaveData));
+        Set(village, "saveData", restored);
+        Call(village, "SanitizeSaveData");
+        Assert.AreEqual(320L, restored.pendingArcadeVillageScore);
+        Call(village, "ClaimArcadeResults");
+        Call(village, "ClaimArcadeResults");
+        Assert.AreEqual(0L, restored.pendingArcadeVillageScore);
+        Assert.AreEqual(3, village.VillageLevel);
+        Assert.AreEqual(20L, village.VillageScore);
+        Assert.AreEqual(3, village.EmergencyDifficulty);
+    }
+
+    [Test]
     public void OxygenRewardsAndSaveReloadPreserveBalanceAboveTankCapacity()
     {
         village.SetOxygenCapacity(1200);
@@ -212,8 +230,9 @@ public sealed class VillageProgressionTests
         village.AddOxygen(80);
         Assert.AreEqual(1280, village.CurrentOxygen);
 
-        Call(village, "QueueArcadeResults", 55, 200);
+        Call(village, "QueueArcadeResults", 55, 200, 20L);
         Call(village, "ClaimArcadeResults");
+        Assert.AreEqual(20L, village.VillageScore);
         Assert.AreEqual(1335, village.CurrentOxygen);
         Assert.AreEqual(100, village.CurrentEnergy);
 
@@ -498,59 +517,76 @@ public sealed class VillageTownHallPlayTests
     }
 
     [UnityTest]
-    public IEnumerator TradeEmojiHoldsOneSecondThenFadesForHalfASecondAndClearsOnReuse()
+    public IEnumerator TradeScoreAndEmojiRiseTogetherAtEachTradeEvenAfterCustomerReuse()
     {
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         yield return new EnterPlayMode();
         VillageManagement village = PrepareVillage();
         var hall = new GameObject("Hall").AddComponent<VillageTownHall>();
         hall.GetComponent<BoxCollider2D>().enabled = false;
-        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Arcade/Feedback/Emoji Happy.prefab");
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Arcade/Feedback/BloodCustomerHappy.prefab");
+        Assert.IsNotNull(prefab);
         Set(hall, "customerEmojiPrefab", prefab);
+        Set(hall, "scoreFont", AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/TextMesh Pro/Resources/Fonts & Materials/Paperlogy-8ExtraBold SDF.asset"));
+        var color = new Color(0f, 1f, 1f, 0.6f);
+        Set(hall, "scoreTextColor", color);
+        Set(hall, "scoreTextSize", 6f);
         var customer = new GameObject("Customer", typeof(BoxCollider2D)).AddComponent<CustomerBlood>();
         var building = new GameObject("Fruit").AddComponent<Building>();
         Set(building, "villageScorePerTrade", 17);
         yield return WaitForGameSeconds(0.05f);
         building.AwardTradeVillageScore(customer);
         Assert.AreEqual(17, village.VillageScore);
-        GameObject first = GetEmoji(customer);
+        var scoreObject = GameObject.Find("Village Score");
+        Assert.IsNotNull(scoreObject, "A completed trade should spawn its score.");
+        var label = scoreObject.GetComponent<TextMeshPro>();
+        Assert.IsNotNull(label);
+        var first = label.GetComponentInParent<ArcadePopup>();
         Assert.IsNotNull(first);
-        Assert.AreEqual(customer.transform.position, first.transform.position);
-        Assert.IsFalse(first.GetComponent<ArcadePopup>().enabled, "Satisfaction feedback must use its own hold and fade.");
-        yield return WaitForGameSeconds(0.5f);
-        Assert.IsTrue(first != null);
-        Assert.AreEqual(1f, first.GetComponentInChildren<SpriteRenderer>().color.a);
+        var sprite = first.GetComponentInChildren<SpriteRenderer>();
+        Assert.IsNotNull(sprite);
+        Assert.AreEqual("+17", label.text);
+        Assert.AreEqual(6f, label.fontSize);
+        Assert.AreEqual(color, label.color);
+        Assert.AreEqual(-30f, Mathf.DeltaAngle(0f, label.transform.eulerAngles.z), 0.001f);
+        Assert.AreEqual(Quaternion.identity, first.transform.rotation);
+        Assert.AreEqual(1f, label.transform.lossyScale.x, 0.001f);
+        Assert.Greater(label.transform.position.y, sprite.bounds.max.y);
+        Vector3 origin = customer.transform.position;
+        Vector3 labelOrigin = label.transform.position;
+        Assert.AreEqual(origin, first.transform.position);
         customer.transform.position = new Vector3(3f, 4f, 0f);
-        yield return null;
-        yield return null;
-        Assert.AreEqual(customer.transform.position, first.transform.position);
+        yield return WaitForGameSeconds(0.05f);
+        Assert.Greater(first.transform.position.y, origin.y);
+        Assert.Greater(label.transform.position.y, labelOrigin.y);
+        Assert.Less(sprite.color.a, 1f);
         building.AwardTradeVillageScore(customer);
         Assert.AreEqual(34, village.VillageScore);
-        GameObject second = GetEmoji(customer);
+        var popups = Object.FindObjectsByType<ArcadePopup>(FindObjectsSortMode.None);
+        Assert.AreEqual(2, popups.Length);
+        var second = popups[0] == first ? popups[1] : popups[0];
         Assert.AreNotSame(first, second);
-        Assert.IsFalse(first.activeSelf);
-        yield return WaitForGameSeconds(0.8f);
-        Assert.IsTrue(second != null);
-        Assert.AreEqual(1f, second.GetComponentInChildren<SpriteRenderer>().color.a, "The emoji must remain fully opaque for one second.");
-        yield return WaitForGameSeconds(0.45f);
-        Assert.IsTrue(second != null);
-        Assert.That(second.GetComponentInChildren<SpriteRenderer>().color.a, Is.InRange(0.25f, 0.7f), "The emoji must fade during the final half second.");
-        yield return WaitForGameSeconds(0.35f);
-        Assert.IsTrue(second == null, "Satisfaction feedback must disappear after a total of 1.5 seconds.");
-        Assert.IsNull(GetEmoji(customer));
-        building.AwardTradeVillageScore(customer);
-        GameObject pooledEmoji = GetEmoji(customer);
+        Assert.AreEqual(customer.transform.position, second.transform.position);
         customer.gameObject.SetActive(false);
-        Assert.IsFalse(pooledEmoji.activeSelf);
         customer.gameObject.SetActive(true);
-        Assert.IsNull(GetEmoji(customer));
+        yield return WaitForGameSeconds(0.15f);
+        Assert.AreEqual(origin.x, first.transform.position.x);
+        float rise = first.transform.position.y - origin.y;
+        Assert.Greater(rise, 0f);
+        Assert.AreEqual(rise, label.transform.position.y - labelOrigin.y, 0.001f);
+        Assert.That(sprite.color.a, Is.GreaterThan(0f).And.LessThan(1f));
+        Assert.AreEqual(color.a * sprite.color.a, label.alpha, 0.001f);
+        Assert.Greater(second.GetComponentInChildren<SpriteRenderer>().color.a, sprite.color.a);
+        yield return WaitForGameSeconds(0.45f);
+        Assert.IsTrue(first == null && label == null);
+        Assert.IsTrue(second == null);
         Assert.AreEqual(77, village.CurrentOxygen);
         Assert.AreEqual(33, village.CurrentEnergy);
         yield return new ExitPlayMode();
     }
 
     [UnityTest]
-    public IEnumerator CompletedLiftRideAwardsOnceAndShowsEmojiButRejectedRideAwardsNothing()
+    public IEnumerator CompletedLiftRideRewardsOnlyRegularCustomers()
     {
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         yield return new EnterPlayMode();
@@ -588,8 +624,21 @@ public sealed class VillageTownHallPlayTests
         yield return lift.TransportCustomer(customer, 0, Vector3.zero, (completed, _) => success = completed);
         Assert.IsFalse(success);
         Assert.AreEqual(0, village.VillageScore);
-        Assert.IsNull(GetEmoji(customer));
+        Assert.IsNull(Object.FindFirstObjectByType<ArcadePopup>());
         liftRoot.SetActive(true);
+
+        var mutant = new GameObject("Mutant", typeof(BoxCollider2D)).AddComponent<CustomerBlood>();
+        Set(mutant, "spawnedAsMutant", true);
+        yield return lift.TransportCustomer(mutant, 0, pickup.position, (completed, side) =>
+        {
+            success = completed;
+            Assert.AreEqual(1, side);
+        });
+        Assert.IsTrue(success);
+        Assert.AreEqual(dropoff.position, mutant.transform.position);
+        Assert.AreEqual(0, village.VillageScore);
+        Assert.IsNull(Object.FindFirstObjectByType<ArcadePopup>());
+
         int completions = 0;
         yield return lift.TransportCustomer(customer, 0, Vector3.zero, (completed, side) =>
         {
@@ -599,12 +648,20 @@ public sealed class VillageTownHallPlayTests
         });
         Assert.AreEqual(1, completions);
         Assert.AreEqual(9, village.VillageScore);
-        Assert.IsNotNull(GetEmoji(customer));
+        var popup = Object.FindFirstObjectByType<ArcadePopup>();
+        Assert.IsNotNull(popup);
+        var label = popup.GetComponentInChildren<TextMeshPro>();
+        Assert.AreEqual("+9", label.text);
+        Assert.AreEqual(-30f, Mathf.DeltaAngle(0f, label.transform.eulerAngles.z), 0.001f);
         Assert.AreEqual(dropoff.position, customer.transform.position);
+        customer.transform.position += Vector3.right;
         Assert.AreEqual(77, village.CurrentOxygen);
         Assert.AreEqual(33, village.CurrentEnergy);
         yield return WaitForGameSeconds(0.1f);
         Assert.AreEqual(9, village.VillageScore);
+        Assert.AreEqual(dropoff.position.x, popup.transform.position.x);
+        Assert.Greater(popup.transform.position.y, dropoff.position.y);
+        Assert.Less(label.alpha, 1f);
     }
 
     private static VillageManagement PrepareVillage()
@@ -620,9 +677,6 @@ public sealed class VillageTownHallPlayTests
 
     private static void Set(object target, string field, object value) =>
         target.GetType().GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(target, value);
-
-    private static GameObject GetEmoji(CustomerBlood customer) => (GameObject)typeof(CustomerBlood)
-        .GetField("satisfactionEmojiInstance", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(customer);
 
     private static IEnumerator WaitForGameSeconds(float seconds)
     {

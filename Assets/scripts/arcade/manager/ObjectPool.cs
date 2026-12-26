@@ -181,6 +181,15 @@ public class ObjectPool : MonoBehaviour
         if (obj == null) return null;
         if (cacheByObject.TryGetValue(obj, out var refs) && refs != null) return refs;
 
+        // O2 resets its own visuals and triggers. ItemBossDrop restores the child bodies.
+        // Do not build a second set of component arrays or toggle every collider on release.
+        if (obj.TryGetComponent<ItemBossDrop>(out var drop) && drop.IsOxygenGroup)
+        {
+            refs = new CachedRefs { initialScale = obj.transform.localScale };
+            cacheByObject[obj] = refs;
+            return refs;
+        }
+
         refs = new CachedRefs
         {
             rb = obj.GetComponent<Rigidbody2D>(),

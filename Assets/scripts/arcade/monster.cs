@@ -6,6 +6,8 @@ using UnityEngine;
 [RequireComponent(typeof(SpriteRenderer))]
 public class Monster : MonoBehaviour, IReinitializeOnEnable
 {
+    [SerializeField, Min(0)] private int villageScore = 100;
+
     [Header("Animation")]
     [SerializeField] private Animator targetAnimator;
     [SerializeField] private string destroyTriggerName = "die";
@@ -179,7 +181,7 @@ public class Monster : MonoBehaviour, IReinitializeOnEnable
             if (damageGateOnContact && GateHealth.Instance != null)
                 GateHealth.Instance.TakeBossMissileHit();
 
-            StartDie(byPlayerKill: false);
+            StartDie(byPlayerKill: false, hitGate: true);
             return;
         }
 
@@ -201,16 +203,18 @@ public class Monster : MonoBehaviour, IReinitializeOnEnable
             if (damageGateOnContact && GateHealth.Instance != null)
                 GateHealth.Instance.TakeBossMissileHit();
 
-            StartDie(byPlayerKill: false);
+            StartDie(byPlayerKill: false, hitGate: true);
         }
     }
 
-    private void StartDie(bool byPlayerKill, bool countForCombo = false)
+    private void StartDie(bool byPlayerKill, bool countForCombo = false, bool hitGate = false)
     {
         if (dead)
             return;
 
         dead = true;
+        if (!hitGate)
+            GameData.AwardVillageScore(GameData.VillageScoreSource.Monster, villageScore, transform.position);
 
         if (hitCollider != null)
             hitCollider.enabled = false;

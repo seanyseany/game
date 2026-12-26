@@ -104,16 +104,22 @@ public class GameOverUI : MonoBehaviour
 
         if (activePanel != null)
         {
-            activePanel.ShowResult(clean, o2, data.GetRunScore(), bestScore);
+            activePanel.ShowResult(clean, o2, data.ArcadeVillageScore, data.GetRunScore(), bestScore);
             return;
         }
         if (gameOverText != null)
             gameOverText.text = "GAME OVER";
 
         if (cleanScoreText != null)
-            cleanScoreText.text = clean.ToString();
+        {
+            cleanScoreText.horizontalAlignment = HorizontalAlignmentOptions.Left;
+            cleanScoreText.text = $": {clean}";
+        }
         if (o2ScoreText != null)
-            o2ScoreText.text = o2.ToString();
+        {
+            o2ScoreText.horizontalAlignment = HorizontalAlignmentOptions.Left;
+            o2ScoreText.text = $": {o2}";
+        }
         if (runScoreText != null)
             runScoreText.text = $"SCORE: {data.GetRunScore()}";
     }

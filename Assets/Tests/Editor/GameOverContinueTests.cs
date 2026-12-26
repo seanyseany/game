@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEditor.Animations;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -109,6 +110,29 @@ public sealed class GameOverContinueTests
     }
 
     [UnityTest]
+    public IEnumerator RewardLabelsGrowRightFromTheirIconPositions()
+    {
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/UI/gameover UI.prefab");
+        var ui = panel.GetComponentInParent<GameOverUI>(true);
+        typeof(GameOverUI).GetField("panelPrefab", Private).SetValue(ui, prefab.GetComponent<ArcadeGameOverPanel>());
+        ui.Show();
+        var result = Object.FindFirstObjectByType<ArcadeGameOverPanel>();
+        foreach (string name in new[] { "o2 pos", "energy pos", "village pos" })
+        {
+            var mesh = result.transform.Find(name).GetComponentInChildren<TextMesh>();
+            Assert.AreEqual(TextAnchor.MiddleLeft, mesh.anchor, name);
+            Assert.AreEqual(TextAlignment.Left, mesh.alignment, name);
+            var renderer = mesh.GetComponent<MeshRenderer>();
+            float left = renderer.bounds.min.x;
+            mesh.text = ": 123456789";
+            Assert.That(renderer.bounds.min.x, Is.EqualTo(left).Within(0.001f), name);
+        }
+        foreach (string name in new[] { "current score pos", "best score pos" })
+            Assert.AreEqual(TextAnchor.MiddleCenter, result.transform.Find(name).GetComponentInChildren<TextMesh>().anchor);
+        yield break;
+    }
+
+    [UnityTest]
     public IEnumerator ShowingGameOverPreservesThePanelAndButtonLayout()
     {
         var panelRect = (RectTransform)panel.transform;
@@ -149,6 +173,8 @@ public sealed class GameOverContinueTests
         player.lives = 1;
         data.AddEnergyScore(7);
         data.AddO2(3);
+        new GameObject("Obstacle").AddComponent<Obstacle>().Hit(1);
+        Assert.AreEqual(200L, data.ArcadeVillageScore);
         player.TakeDamage(1);
 
         Assert.AreEqual(1f, Time.timeScale);
@@ -180,6 +206,7 @@ public sealed class GameOverContinueTests
         Assert.AreEqual(1f, Time.timeScale);
         Assert.AreEqual(7, data.GetCleanScore());
         Assert.AreEqual(3, data.GetO2Score());
+        Assert.AreEqual(200L, data.ArcadeVillageScore);
         Assert.AreEqual(0, gameOverNotifications);
         Assert.IsFalse(adButton.gameObject.activeSelf || adButton.interactable);
         Assert.IsFalse(data.TryContinueWithAd());
@@ -203,6 +230,7 @@ public sealed class GameOverContinueTests
 
         retryButton.onClick.Invoke();
         yield return WaitForRealtime(() => !data.IsResetting && !player.IsSpawnOrTransferActive, 4f);
+        Assert.AreEqual(0L, data.ArcadeVillageScore);
         player.lives = 1;
         player.TakeDamage(1);
         yield return WaitForRealtime(() => panel.activeSelf);

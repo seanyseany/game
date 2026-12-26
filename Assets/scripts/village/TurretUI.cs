@@ -1,420 +1,213 @@
 using TMPro;
+using Tycoon;
 using UnityEngine;
 using UnityEngine.UI;
-using UnityEngine.Events;
 
 public class TurretUI : MonoBehaviour
 {
-    private const float PanelWidth = 300f;
-    private const float PanelHeight = 217f;
+    private const float UnitsPerPixel = 0.005f;
     private const float ScreenPadding = 12f;
-
+    private const float ShakeDuration = 0.25f;
+    private const float OpenDuration = 0.16f;
+    private const float CloseDuration = 0.12f;
     public static TurretUI Instance { get; private set; }
 
     [SerializeField] private GameObject panel;
-    [SerializeField] private Image ammoFill;
-    [SerializeField] private Button ammo30Button;
-    [SerializeField] private Button ammo100Button;
-    [SerializeField] private Button removeButton;
-    [SerializeField] private Button upgradeButton;
-    [SerializeField] private Button closeButton;
-    [SerializeField] private TMP_Text ammo30Text;
-    [SerializeField] private TMP_Text ammo100Text;
-    [SerializeField] private TMP_Text upgradeText;
+    [Header("O2 Price")]
+    [SerializeField] private TMP_FontAsset priceFont;
+    [SerializeField, Min(1f)] private float priceFontSize = 34f;
+    [SerializeField] private Color priceColor = Color.white;
 
-    private TurretImplementation boundImplementation;
     private BaseTurret boundTurret;
-    private UnityAction ammo30Action;
-    private UnityAction ammo100Action;
-    private UnityAction upgradeAction;
-    private int openedFrame = -1;
-    private bool priceLabelsValid;
-    private int displayedAmmo30Price;
-    private int displayedAmmo100Price;
-    private int displayedUpgradePrice;
-    private bool displayedCanUpgrade;
+    private Canvas controls;
+    private BoxCollider2D boundary;
+    private Button ammo100Button;
+    private TMP_Text ammo100Text;
+    private int displayedPrice = -1;
+    private double shakeStartedAt = double.NegativeInfinity;
+    private Vector3 fullScale;
+    private Vector2 fullHalfSize;
+    private float visibility;
+    private bool closing;
 
     public static TurretUI EnsureInstance()
     {
-        if (Instance != null)
-            return Instance;
-
+        if (Instance != null) return Instance;
         TurretUI existing = FindFirstObjectByType<TurretUI>();
-        if (existing != null)
-            return existing;
-
-        Canvas canvas = FindFirstObjectByType<Canvas>();
-        GameObject uiObject = new GameObject("TurretUI", typeof(RectTransform), typeof(TurretUI));
-        Transform parent = canvas != null ? canvas.transform : null;
-        uiObject.transform.SetParent(parent, false);
-        return uiObject.GetComponent<TurretUI>();
+        return existing != null ? existing : new GameObject("TurretUI").AddComponent<TurretUI>();
     }
 
     private void Awake()
     {
         Instance = this;
-
-        ammo30Action = () => TryBuyAmmo(30);
-        ammo100Action = () => TryBuyAmmo(100);
-        upgradeAction = () => boundImplementation?.TryUpgrade();
-
-        EnsureRuntimeUi();
-
-        if (panel != null)
-            panel.SetActive(false);
-        BindButtonCallbacks();
+        if (panel != null) panel.SetActive(false);
     }
 
     private void OnDestroy()
     {
-        if (Instance == this)
-            Instance = null;
+        if (Instance == this) Instance = null;
+        if (panel != null) Destroy(panel);
     }
 
-    private void Update()
+    private void LateUpdate()
     {
-        if (panel != null && panel.activeSelf && boundTurret != null)
+        if (panel == null || !panel.activeSelf) return;
+        if (!closing && boundTurret == null) Close();
+        if (closing || visibility < 1f)
         {
-            Refresh();
-            HandleOutsidePress();
+            float duration = closing ? CloseDuration : OpenDuration;
+            SetVisibility(Mathf.MoveTowards(visibility, closing ? 0f : 1f, Time.unscaledDeltaTime / duration));
+            if (closing && visibility == 0f) panel.SetActive(false);
         }
+        if (!closing) Refresh();
+    }
+
+    private void SetVisibility(float value)
+    {
+        visibility = value;
+        float scale = 1f - (1f - value) * (1f - value);
+        // Avoid a singular transform on the world-space canvas and its collider.
+        panel.transform.localScale = fullScale * Mathf.Max(0.01f, scale);
     }
 
     public void Open(TurretImplementation implementation, BaseTurret turret)
     {
-        Tycoon.DeliveryWindows.CloseAll();
-        boundImplementation = implementation;
+        if (turret == null) return;
+        if (controls == null) BuildControls();
         boundTurret = turret;
-        priceLabelsValid = false;
-        EnsureRuntimeUi();
-        if (panel != null)
-        {
-            Tycoon.DeliveryModal.Track(panel);
-            panel.SetActive(true);
-            panel.transform.SetAsLastSibling();
-        }
-        openedFrame = Time.frameCount;
+        closing = false;
+        if (!panel.activeSelf) SetVisibility(isActiveAndEnabled ? 0f : 1f);
+        boundary.enabled = true;
+        ammo100Button.targetGraphic.raycastTarget = true;
+        shakeStartedAt = double.NegativeInfinity;
+        controls.worldCamera = Camera.main;
+        DeliveryWindows.Open(panel);
         Refresh();
     }
 
     public void Close()
     {
-        if (panel != null)
-            panel.SetActive(false);
-        boundImplementation = null;
+        if (panel == null || !panel.activeSelf || closing) return;
+        closing = true;
         boundTurret = null;
+        ammo100Button.interactable = false;
+        ammo100Button.targetGraphic.raycastTarget = false;
+        boundary.enabled = false;
+        if (!isActiveAndEnabled || visibility == 0f) panel.SetActive(false);
     }
 
     public void Refresh()
     {
-        if (boundTurret == null)
-            return;
-
-        if (ammoFill != null)
-            ammoFill.fillAmount = boundTurret.DisplayedAmmoFill;
-
-        RefreshAmmoButton(ammo30Button, ammo30Text, 30, ref displayedAmmo30Price);
-        RefreshAmmoButton(ammo100Button, ammo100Text, 100, ref displayedAmmo100Price);
-
-        bool canUpgrade = boundTurret.CanUpgrade();
-        BaseTurret upgradePrefab = boundTurret.GetUpgradePrefab();
-        int upgradePrice = upgradePrefab != null ? upgradePrefab.CurrentOxygenPrice : 0;
-        if (upgradeButton != null)
-            upgradeButton.gameObject.SetActive(canUpgrade);
-
-        if (upgradeText != null && (!priceLabelsValid || displayedCanUpgrade != canUpgrade || displayedUpgradePrice != upgradePrice))
+        if (boundTurret == null) return;
+        ammo100Text.font = priceFont != null ? priceFont : TMP_Settings.defaultFontAsset;
+        ammo100Text.fontSize = priceFontSize;
+        ammo100Text.color = priceColor;
+        int price = boundTurret.GetFullAmmoRefillPrice();
+        if (displayedPrice != price)
         {
-            upgradeText.text = canUpgrade && upgradePrefab != null ? $"Upgrade O2 {upgradePrice}" : string.Empty;
+            ammo100Text.text = $"O2 <size=90%>{price}</size>";
+            displayedPrice = price;
         }
-        if (upgradeButton != null && VillageManagement.Instance != null)
-        {
-            upgradeButton.interactable = canUpgrade && upgradePrefab != null &&
-                                         VillageManagement.Instance.CurrentOxygen >= upgradePrice;
-        }
-
-        displayedCanUpgrade = canUpgrade;
-        displayedUpgradePrice = upgradePrice;
-        priceLabelsValid = true;
+        // A full turret can still show the panel. Low oxygen still allows tap feedback.
+        ammo100Button.interactable = VillageManagement.Instance != null && boundTurret.CanRefillPercent(100);
         UpdatePanelPosition();
     }
 
-    private void TryBuyAmmo(int percent)
+    private void BuyFullRefill()
     {
-        if (boundTurret == null)
+        if (boundTurret == null) return;
+        if (boundTurret.TryBuyAmmoPercent(100))
+        {
+            Close();
             return;
+        }
 
-        boundTurret.TryBuyAmmoPercent(percent);
+        if (VillageManagement.Instance != null &&
+            VillageManagement.Instance.CurrentOxygen < boundTurret.GetFullAmmoRefillPrice())
+            shakeStartedAt = Time.unscaledTimeAsDouble;
         Refresh();
     }
 
-    private void RefreshAmmoButton(Button button, TMP_Text label, int percent, ref int displayedPrice)
+    private void BuildControls()
     {
-        if (boundTurret == null)
-            return;
-
-        int price = boundTurret.GetBulletPriceForPercent(percent);
-        if (!priceLabelsValid || displayedPrice != price)
+        if (panel == null)
         {
-            if (label != null)
-                label.text = $"O2 {price}";
-
-            TMP_Text buttonText = button != null ? button.GetComponentInChildren<TMP_Text>() : null;
-            if (buttonText != null)
-                buttonText.text = $"{GetAmmoButtonLabel(percent)}  O2 {price}";
-            displayedPrice = price;
+            panel = new GameObject("TurretManagementPanel");
+            panel.SetActive(false);
         }
 
-        if (button != null && VillageManagement.Instance != null)
-            button.interactable = boundTurret.CanRefillPercent(percent) && VillageManagement.Instance.CurrentOxygen >= price;
-    }
+        var surface = new GameObject("Full Refill", typeof(RectTransform), typeof(Canvas),
+            typeof(GraphicRaycaster), typeof(Image), typeof(Button));
+        controls = surface.GetComponent<Canvas>();
+        controls.renderMode = RenderMode.WorldSpace;
+        controls.sortingOrder = 570;
+        var rect = (RectTransform)surface.transform;
+        rect.SetParent(panel.transform, false);
+        rect.localScale = Vector3.one * UnitsPerPixel;
 
-    private void EnsureRuntimeUi()
-    {
-        if (HasRequiredReferences())
-            return;
-
-        if (panel != null)
-            Destroy(panel);
-
-        CreateRuntimeUi();
-    }
-
-    private bool HasRequiredReferences()
-    {
-        return panel != null &&
-               ammo30Button != null &&
-               ammo100Button != null &&
-               upgradeButton != null &&
-               ammo30Text != null &&
-               ammo100Text != null &&
-               upgradeText != null;
-    }
-
-    private void CreateRuntimeUi()
-    {
-        Canvas canvas = GetComponentInParent<Canvas>();
-        Transform parent = canvas != null ? canvas.transform : transform;
-
-        panel = new GameObject("TurretManagementPanel", typeof(RectTransform), typeof(Image));
-        RectTransform panelRect = panel.GetComponent<RectTransform>();
-        panelRect.SetParent(parent, false);
-        panelRect.anchorMin = new Vector2(0.5f, 0.5f);
-        panelRect.anchorMax = new Vector2(0.5f, 0.5f);
-        panelRect.pivot = new Vector2(0f, 0.5f);
-        panelRect.sizeDelta = new Vector2(PanelWidth, PanelHeight);
-        panel.GetComponent<Image>().color = new Color(0.08f, 0.11f, 0.16f, 0.94f);
-
-        CreateChargeRow("Ammo30", panel.transform, 0, out ammo30Text, out ammo30Button);
-        CreateChargeRow("Ammo100", panel.transform, 1, out ammo100Text, out ammo100Button);
-
-        upgradeButton = CreateButton("UpgradeButton", panel.transform, new Vector2(12f, 12f), new Vector2(-12f, 42f), () => boundImplementation?.TryUpgrade());
-        upgradeText = upgradeButton.GetComponentInChildren<TMP_Text>();
-
-        ammoFill = null;
-        BindButtonCallbacks();
-    }
-
-    private void CreateChargeRow(string name, Transform parent, int index, out TMP_Text priceText, out Button button)
-    {
-        GameObject row = new GameObject(name, typeof(RectTransform));
-        RectTransform rowRect = row.GetComponent<RectTransform>();
-        rowRect.SetParent(parent, false);
-        float top = -12f - (index * 52f);
-        float widthFactor = index == 0 ? 1f / 3f : 1f;
-        SetRect(rowRect, new Vector2(0f, 1f), new Vector2(widthFactor, 1f), new Vector2(12f, top - 42f), new Vector2(-12f, top));
-
-        priceText = CreateText("Price", row.transform, 14, TextAlignmentOptions.Center);
-        priceText.gameObject.SetActive(false);
-
-        button = CreateButton("FillButton", row.transform, Vector2.zero, Vector2.zero, null);
-        RectTransform buttonRect = button.GetComponent<RectTransform>();
-        buttonRect.anchorMin = Vector2.zero;
-        buttonRect.anchorMax = Vector2.one;
-        buttonRect.offsetMin = Vector2.zero;
-        buttonRect.offsetMax = Vector2.zero;
-        button.onClick.RemoveAllListeners();
-
-        switch (index)
+        // Cover the entire authored button, including the static bullet and price.
+        var artwork = panel.transform.Find("button")?.GetComponent<SpriteRenderer>();
+        var image = surface.GetComponent<Image>();
+        if (artwork != null)
         {
-            case 0:
-                button.onClick.AddListener(ammo30Action);
-                break;
-            default:
-                button.onClick.AddListener(ammo100Action);
-                break;
+            Bounds bounds = artwork.localBounds;
+            rect.position = artwork.transform.TransformPoint(bounds.center);
+            Vector3 size = Vector3.Scale(bounds.size, artwork.transform.localScale);
+            rect.sizeDelta = new Vector2(Mathf.Abs(size.x), Mathf.Abs(size.y)) / UnitsPerPixel;
+            image.color = Color.clear;
         }
-    }
+        else
+        {
+            rect.sizeDelta = new Vector2(260f, 90f);
+            image.color = new Color32(255, 218, 184, 255);
+        }
 
-    private static string GetAmmoButtonLabel(int percent)
-    {
-        return percent >= 100 ? "풀" : "1/3";
+        ammo100Button = surface.GetComponent<Button>();
+        ammo100Button.targetGraphic = image;
+        ammo100Button.transition = Selectable.Transition.None;
+        ammo100Button.onClick.AddListener(BuyFullRefill);
+
+        ammo100Text = new GameObject("O2 Price", typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
+        ammo100Text.rectTransform.SetParent(rect, false);
+        ammo100Text.rectTransform.sizeDelta = new Vector2(200f, 60f);
+        ammo100Text.alignment = TextAlignmentOptions.Center;
+        ammo100Text.textWrappingMode = TextWrappingModes.NoWrap;
+        ammo100Text.raycastTarget = false;
+        Transform textPosition = panel.transform.Find("txt pos");
+        if (textPosition != null)
+            ammo100Text.rectTransform.position = textPosition.position;
+
+        boundary = surface.AddComponent<BoxCollider2D>();
+        boundary.isTrigger = true;
+        boundary.size = rect.sizeDelta;
+        fullScale = panel.transform.localScale;
+        // Place the panel using its final size so it grows around a stable center.
+        fullHalfSize = Vector2.Scale(boundary.size, boundary.transform.lossyScale) * 0.5f;
+        DeliveryWindows.Register(panel, Close, boundary);
     }
 
     private void UpdatePanelPosition()
     {
-        if (panel == null || boundImplementation == null)
-            return;
-
-        RectTransform panelRect = panel.GetComponent<RectTransform>();
-        Canvas canvas = panelRect.GetComponentInParent<Canvas>();
-        RectTransform canvasRect = canvas != null ? canvas.GetComponent<RectTransform>() : null;
-        Camera cameraRef = Camera.main;
-        Transform anchor = boundTurret is Turret configuredTurret ? configuredTurret.UiAnchor : null;
-        if (anchor == null)
-            anchor = boundImplementation.transform;
-
-        Vector3 worldPoint = anchor != null ? anchor.position : boundImplementation.transform.position;
-        Vector3 screenPoint = cameraRef != null
-            ? cameraRef.WorldToScreenPoint(worldPoint)
-            : new Vector3(Screen.width * 0.5f, Screen.height * 0.5f, 0f);
-
-        if (canvasRect == null)
+        Transform anchor = boundTurret is Turret turret ? turret.UiAnchor : boundTurret.transform;
+        Vector3 point = anchor.position;
+        Vector2 half = fullHalfSize;
+        // Align the near edge with the anchor so the panel clears the turret artwork.
+        float turretX = boundTurret.transform.position.x;
+        point.x += Mathf.Sign(point.x - turretX) * half.x;
+        float progress = (float)(Time.unscaledTimeAsDouble - shakeStartedAt) / ShakeDuration;
+        float shake = progress < 1f ? half.x * 0.1f * Mathf.Cos(progress * 4f * Mathf.PI) * (1f - progress) : 0f;
+        Camera cameraRef = controls.worldCamera;
+        if (cameraRef != null)
         {
-            panelRect.anchoredPosition = screenPoint;
-            return;
+            Vector2 padding = Vector2.one * ScreenPadding;
+            Vector3 min = DeliveryView.WorldPoint(cameraRef.pixelRect.min + padding, point.z, cameraRef);
+            Vector3 max = DeliveryView.WorldPoint(cameraRef.pixelRect.max - padding, point.z, cameraRef);
+            if (point.x + half.x > max.x || point.x - half.x < min.x)
+                point.x = 2f * turretX - point.x;
+            point.x = Mathf.Clamp(point.x + shake, min.x + half.x, max.x - half.x);
+            point.y = Mathf.Clamp(point.y, min.y + half.y, max.y - half.y);
         }
-
-        RectTransformUtility.ScreenPointToLocalPointInRectangle(
-            canvasRect,
-            screenPoint,
-            canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay ? canvas.worldCamera : null,
-            out Vector2 localPoint);
-
-        float minX = canvasRect.rect.xMin + ScreenPadding;
-        float maxX = canvasRect.rect.xMax - ScreenPadding - panelRect.rect.width;
-        float minY = canvasRect.rect.yMin + ScreenPadding + panelRect.rect.height * panelRect.pivot.y;
-        float maxY = canvasRect.rect.yMax - ScreenPadding - panelRect.rect.height * (1f - panelRect.pivot.y);
-
-        localPoint.x = Mathf.Clamp(localPoint.x, minX, maxX);
-        localPoint.y = Mathf.Clamp(localPoint.y, minY, maxY);
-        panelRect.anchoredPosition = localPoint;
-    }
-
-    private void HandleOutsidePress()
-    {
-        if (Time.frameCount == openedFrame || !TryGetPointerDownScreenPoint(out Vector2 screenPoint))
-            return;
-
-        RectTransform panelRect = panel != null ? panel.GetComponent<RectTransform>() : null;
-        Canvas canvas = panelRect != null ? panelRect.GetComponentInParent<Canvas>() : null;
-        Camera eventCamera = canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay ? canvas.worldCamera : null;
-
-        if (panelRect != null && RectTransformUtility.RectangleContainsScreenPoint(panelRect, screenPoint, eventCamera))
-            return;
-
-        if (IsPointerOverTurretSlot(screenPoint))
-            return;
-
-        Close();
-    }
-
-    private static bool TryGetPointerDownScreenPoint(out Vector2 screenPoint)
-    {
-        if (Input.touchCount > 0)
-        {
-            Touch touch = Input.GetTouch(0);
-            if (touch.phase == TouchPhase.Began)
-            {
-                screenPoint = touch.position;
-                return true;
-            }
-        }
-
-        if (Input.GetMouseButtonDown(0))
-        {
-            screenPoint = Input.mousePosition;
-            return true;
-        }
-
-        screenPoint = default;
-        return false;
-    }
-
-    private bool IsPointerOverTurretSlot(Vector2 screenPoint)
-    {
-        if (boundImplementation == null)
-            return false;
-
-        Camera cameraRef = Camera.main;
-        if (cameraRef == null)
-            return false;
-
-        Vector3 worldPoint = cameraRef.ScreenToWorldPoint(new Vector3(screenPoint.x, screenPoint.y, Mathf.Abs(cameraRef.transform.position.z)));
-        Collider2D[] colliders = boundImplementation.GetComponentsInChildren<Collider2D>(true);
-        for (int i = 0; i < colliders.Length; i++)
-        {
-            Collider2D collider2D = colliders[i];
-            if (collider2D != null && collider2D.OverlapPoint(worldPoint))
-                return true;
-        }
-
-        return false;
-    }
-
-    private void BindButtonCallbacks()
-    {
-        BindButton(ammo30Button, ammo30Action);
-        BindButton(ammo100Button, ammo100Action);
-        BindButton(upgradeButton, upgradeAction);
-    }
-
-    private static void BindButton(Button button, UnityAction action)
-    {
-        if (button == null || action == null)
-            return;
-
-        button.onClick.RemoveListener(action);
-        button.onClick.AddListener(action);
-    }
-
-    private static TMP_Text CreateText(string name, Transform parent, int size, TextAlignmentOptions alignment)
-    {
-        GameObject obj = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI));
-        RectTransform rect = obj.GetComponent<RectTransform>();
-        rect.SetParent(parent, false);
-        TextMeshProUGUI text = obj.GetComponent<TextMeshProUGUI>();
-        text.font = TMP_Settings.defaultFontAsset;
-        text.fontSize = size;
-        text.alignment = alignment;
-        text.color = Color.white;
-        return text;
-    }
-
-    private static Button CreateButton(string name, Transform parent, Vector2 offsetMin, Vector2 offsetMax, UnityEngine.Events.UnityAction onClick)
-    {
-        GameObject obj = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
-        RectTransform rect = obj.GetComponent<RectTransform>();
-        rect.SetParent(parent, false);
-        rect.anchorMin = new Vector2(0f, 0f);
-        rect.anchorMax = new Vector2(1f, 0f);
-        rect.offsetMin = offsetMin;
-        rect.offsetMax = offsetMax;
-
-        Image image = obj.GetComponent<Image>();
-        image.color = new Color(0.92f, 0.58f, 0.18f, 1f);
-
-        Button button = obj.GetComponent<Button>();
-        if (onClick != null)
-            button.onClick.AddListener(onClick);
-
-        TMP_Text label = CreateText("Label", obj.transform, 24, TextAlignmentOptions.Center);
-        Stretch(label.rectTransform, Vector2.zero, Vector2.zero);
-        return button;
-    }
-
-    private static void SetRect(RectTransform rect, Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax)
-    {
-        rect.anchorMin = anchorMin;
-        rect.anchorMax = anchorMax;
-        rect.offsetMin = offsetMin;
-        rect.offsetMax = offsetMax;
-    }
-
-    private static void Stretch(RectTransform rect, Vector2 offsetMin, Vector2 offsetMax)
-    {
-        rect.anchorMin = Vector2.zero;
-        rect.anchorMax = Vector2.one;
-        rect.offsetMin = offsetMin;
-        rect.offsetMax = offsetMax;
+        else point.x += shake;
+        panel.transform.position += point - boundary.transform.position;
     }
 }

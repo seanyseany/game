@@ -1,5 +1,36 @@
 %YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1683903110899190344
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 8142872255959334207}
+  m_Layer: 0
+  m_Name: point num
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &8142872255959334207
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1683903110899190344}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: -0.258819, w: 0.9659259}
+  m_LocalPosition: {x: 3.3260868, y: 4.5391297, z: 1}
+  m_LocalScale: {x: 2, y: 2, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 390395758753548818}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: -30}
 --- !u!1 &2183301190179425101
 GameObject:
   m_ObjectHideFlags: 0
@@ -160,6 +191,7 @@ Transform:
   m_LocalScale: {x: 0.23, y: 0.23, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
+  - {fileID: 8142872255959334207}
   - {fileID: 2183301190179425102}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
@@ -273,6 +305,9 @@ MonoBehaviour:
   - {fileID: -6859975364859258184, guid: f679730e7cf5d42ea94cca922f74b3d4, type: 3}
   - {fileID: 1611949123299241860, guid: f679730e7cf5d42ea94cca922f74b3d4, type: 3}
   mutantDestroyFrameSeconds: 0.08
+  villageScorePerKill: 10
+  pointNum: {fileID: 8142872255959334207}
+  scoreTextColor: {r: 0.8784314, g: 0.14117648, b: 0, a: 1}
   mutantHitbox: {fileID: 2183301190179425103}
   jumpSprite: {fileID: 1077710006474947719, guid: 695a1a7b5e0154a3ba38295368dd787d, type: 3}
   jumpHeight: 1.2

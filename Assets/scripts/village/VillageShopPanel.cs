@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using TMPro;
 using Tycoon;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -14,7 +13,7 @@ public sealed class VillageShopPanel : MonoBehaviour
     {
         [Tooltip("상품 원본 프리팹을 등록하면 해당 상품의 정보와 구매 상태를 연결합니다. 플레이어는 VillageManagement, 리프트는 Lift 원본을 사용합니다.")]
         public GameObject informationPrefab;
-        [Tooltip("상점 미리보기용 프리팹. 자식 스프라이트와 애니메이션을 표시하며 게임 로직은 실행하지 않습니다. 비워 두면 기존 상품 이미지를 사용합니다.")]
+        [Tooltip("UI sprite 폴더의 상품 상자 프리팹입니다. txt pos에 상품 정보, button pos에 구매 버튼이 표시됩니다. 비우면 기본 상자와 상품 이미지를 사용합니다.")]
         public GameObject showcasePrefab;
     }
 
@@ -28,49 +27,40 @@ public sealed class VillageShopPanel : MonoBehaviour
 
     [SerializeField, Tooltip("Building, Player, Oil, Turret 순서입니다.")]
     private Category[] categories = new Category[4];
-    [SerializeField] private BoxCollider2D listScreen;
+    [SerializeField] private BoxCollider2D boxRange;
+    [SerializeField] private Transform leftPosition;
+    [SerializeField] private Transform rightPosition;
+    [SerializeField] private Sprite boxSprite;
+    [SerializeField] private Color selectedTint = new Color(1f, 0.42f, 0.1f);
     [SerializeField] private BoxCollider2D scrollBar;
     [SerializeField] private BoxCollider2D scrollButton;
-    [SerializeField] private BoxCollider2D buyButton;
-    [SerializeField] private GameObject unavailableButton;
-    [SerializeField] private SpriteRenderer showcase;
-    [SerializeField] private Transform informationPosition;
+    [SerializeField] private SpriteRenderer buyButtonPrefab;
+    [SerializeField] private SpriteRenderer unavailableButtonPrefab;
     [SerializeField] private Button listBoxPrefab;
     [SerializeField] private VillageShopItemInfo defaultInformationPrefab;
     [SerializeField] private Sprite[] playerSprites;
 
     private const float PixelsPerUnit = 100f;
     private const float RowSpacing = 12f;
-    private const float ListHorizontalPadding = 20f;
-    private const float ListVerticalPadding = 10f;
+    private const float ListVerticalPadding = 20f;
 
-    private readonly List<Image> rowSelections = new List<Image>();
+    private readonly List<(SpriteRenderer background, Color original, VillageShopItemInfo info)> cards = new();
     private readonly List<(int catalogIndex, ItemPresentation presentation)> rows = new();
     private SpriteRenderer[] iconSelections;
     private Sprite iconSelectionSprite;
-    private Sprite rowSelectionSprite;
+    private Sprite maskSprite;
     private Color selectionColor;
     private float edgeSharpness;
     private Vector2 iconSelectionScale;
-    private Vector2 rowSelectionScale;
     private ShopSectionUI[] sections;
     private ScrollRect listScroll;
-    private RectTransform informationCanvas;
-    private VillageShopItemInfo currentInfo;
     private int selectedCategory;
     private int selectedRow = -1;
     private bool confirmingPurchase;
-    private Vector3 showcaseScale;
-    private GameObject currentShowcasePrefab;
-    private GameObject showcaseRoot;
-
-    private Vector2 RowSize => new Vector2(listScreen.size.x * PixelsPerUnit - 2f * ListHorizontalPadding,
-        ((RectTransform)listBoxPrefab.transform).sizeDelta.y);
 
     internal void Bind(ShopSectionUI[] catalogSections)
     {
         sections = catalogSections;
-        showcaseScale = showcase.transform.localScale;
         RefreshSelectionStyle();
         iconSelections = new SpriteRenderer[categories.Length];
         for (int i = 0; i < categories.Length; i++)
@@ -83,7 +73,19 @@ public sealed class VillageShopPanel : MonoBehaviour
             iconSelections[i] = CreateIconSelection(icon);
         }
 
-        RectTransform listCanvas = CreateWorldCanvas(listScreen.transform, listScreen.offset, listScreen.size);
+        // RectMask2D clips canvas labels and input. SpriteMask clips the animated world sprites.
+        var rangeGroup = boxRange.gameObject.AddComponent<SortingGroup>();
+        rangeGroup.sortingOrder = GetComponent<SpriteRenderer>().sortingOrder + 1;
+        Texture2D white = Texture2D.whiteTexture;
+        maskSprite = Sprite.Create(white, new Rect(0, 0, white.width, white.height), Vector2.one * 0.5f,
+            white.width, 0, SpriteMeshType.FullRect);
+        var mask = new GameObject("Box Mask", typeof(SpriteMask)).GetComponent<SpriteMask>();
+        mask.transform.SetParent(boxRange.transform, false);
+        mask.transform.localPosition = boxRange.offset;
+        mask.transform.localScale = new Vector3(boxRange.size.x, boxRange.size.y, 1f);
+        mask.sprite = maskSprite;
+
+        RectTransform listCanvas = CreateWorldCanvas(boxRange.transform, boxRange.offset, boxRange.size);
         RectTransform viewport = CreateRect("Viewport", listCanvas);
         Image inputSurface = viewport.gameObject.AddComponent<Image>();
         inputSurface.color = Color.clear;
@@ -100,12 +102,9 @@ public sealed class VillageShopPanel : MonoBehaviour
         listScroll.scrollSensitivity = 35f;
         listScroll.onValueChanged.AddListener(_ => UpdateScrollButton());
 
-        informationCanvas = CreateWorldCanvas(informationPosition, Vector2.zero, new Vector2(3.1f, 1.35f));
         DeliveryPointer.Bind(scrollBar.gameObject, (screen, finger) => BeginScrollBarDrag(screen, finger, false));
         DeliveryPointer.Bind(scrollButton.gameObject, (screen, finger) => BeginScrollBarDrag(screen, finger, true));
         DeliveryPointer.AddPressScale(scrollButton.gameObject);
-        DeliveryView.BindScaledRelease(buyButton, this, BuySelectedItem);
-        SetPurchaseButtons(false);
     }
 
     internal void SelectCategory(int index)
@@ -129,7 +128,7 @@ public sealed class VillageShopPanel : MonoBehaviour
         if (section != null)
             section.RefreshShopCatalog();
         RebuildRows(section);
-        SelectRow(rowSelections.Count > 0 ? 0 : -1);
+        SelectRow(-1);
     }
 
     private void BindRows(ShopSectionUI section)
@@ -161,154 +160,123 @@ public sealed class VillageShopPanel : MonoBehaviour
 
     private void RebuildRows(ShopSectionUI section)
     {
-        for (int i = listScroll.content.childCount - 1; i >= 0; i--)
-            DeliveryView.Remove(listScroll.content.GetChild(i).gameObject);
-        rowSelections.Clear();
-
+        RectTransform content = listScroll.content;
+        // Destroy is deferred in play mode. Remove the previous category from the scroll content now.
+        for (int i = content.childCount - 1; i >= 0; i--)
+        {
+            Transform oldCard = content.GetChild(i);
+            oldCard.gameObject.SetActive(false);
+            oldCard.SetParent(null, false);
+            DeliveryView.Remove(oldCard.gameObject);
+        }
+        cards.Clear();
         BindRows(section);
-        int count = rows.Count;
-        Vector2 rowSize = RowSize;
-        float rowStride = rowSize.y + RowSpacing;
-        for (int i = 0; i < count; i++)
+
+        Vector2 size = boxSprite.bounds.size * PixelsPerUnit;
+        float stride = size.y + RowSpacing;
+        int lines = (rows.Count + 1) / 2;
+        float height = lines * size.y + Mathf.Max(0, lines - 1) * RowSpacing + ListVerticalPadding * 2f;
+        content.sizeDelta = new Vector2(0f, height);
+        listScroll.StopMovement();
+        content.anchoredPosition = Vector2.zero;
+        for (int i = 0; i < rows.Count; i++)
         {
             int index = i;
-            Button row = Instantiate(listBoxPrefab, listScroll.content, false);
-            RectTransform rect = (RectTransform)row.transform;
+            Transform column = i % 2 == 0 ? leftPosition : rightPosition;
+            float x = listScroll.viewport.InverseTransformPoint(column.position).x;
+            var rect = CreateRect("Shop Box", content);
             rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 1f);
-            rect.pivot = new Vector2(0.5f, 1f);
-            rect.sizeDelta = rowSize;
-            rect.anchoredPosition = new Vector2(0f, -ListVerticalPadding - index * rowStride);
-            row.onClick.AddListener(() => SelectRow(index));
-            ButtonPressFeedback.Attach(row);
-            string title = section.GetShopItem(rows[index].catalogIndex).Title;
-            TMP_Text label = row.GetComponentInChildren<TMP_Text>();
-            if (label != null)
-            {
-                label.text = title;
-            }
-            else
-            {
-                Text legacyLabel = row.GetComponentInChildren<Text>() ?? AddLabel(CreateRect("Label", rect), 24);
-                EnsureLabelFont(legacyLabel);
-                legacyLabel.text = title;
-            }
-            RectTransform selectionRect = CreateRect("Selection", rect);
-            selectionRect.SetAsFirstSibling();
-            selectionRect.localScale = new Vector3(rowSelectionScale.x, rowSelectionScale.y, 1f);
-            Image selection = selectionRect.gameObject.AddComponent<Image>();
-            selection.sprite = rowSelectionSprite;
-            selection.color = selectionColor;
-            selection.raycastTarget = false;
-            selection.enabled = false;
-            rowSelections.Add(selection);
-        }
+            rect.sizeDelta = size;
+            rect.anchoredPosition = new Vector2(x, -ListVerticalPadding - size.y * 0.5f - (i / 2) * stride);
+            var hit = rect.gameObject.AddComponent<Image>();
+            hit.color = Color.clear;
+            var button = rect.gameObject.AddComponent<Button>();
+            button.targetGraphic = hit;
+            button.transition = Selectable.Transition.None;
+            button.onClick.AddListener(() => SelectRow(index));
 
-        float height = count == 0 ? 0f : count * rowStride - RowSpacing + ListVerticalPadding * 2f;
-        listScroll.content.sizeDelta = new Vector2(0f, height);
-        listScroll.StopMovement();
-        listScroll.content.anchoredPosition = Vector2.zero;
+            var (catalogIndex, presentation) = rows[i];
+            SpriteRenderer background = CreateArtwork(rect, presentation?.showcasePrefab, section, catalogIndex,
+                out Vector2 textPosition, out Transform buttonAnchor);
+            var info = Instantiate(defaultInformationPrefab, rect, false);
+            info.Bind(textPosition, size, buttonAnchor, () =>
+            {
+                if (selectedRow != index) SelectRow(index);
+                BuySelectedItem();
+            });
+            cards.Add((background, background.color, info));
+        }
         listScroll.verticalNormalizedPosition = 1f;
         UpdateScrollButton();
     }
 
-    private void SelectRow(int index)
+    private SpriteRenderer CreateArtwork(RectTransform card, GameObject prefab, ShopSectionUI section,
+        int catalogIndex, out Vector2 textPosition, out Transform buttonAnchor)
     {
-        selectedRow = index;
-        confirmingPurchase = false;
-        for (int i = 0; i < rowSelections.Count; i++)
-            rowSelections[i].enabled = i == index;
-        RefreshSelectedItem();
-    }
-
-    internal void RefreshSelectedItem()
-    {
-        bool hasItem = TryGetSelectedItem(out _, out ShopItem item);
-        bool canBuy = hasItem && item.CanBuy;
-        SetPurchaseButtons(canBuy);
-        if (!canBuy)
-            confirmingPurchase = false;
-
-        if (!hasItem)
+        // Keep all cloned gameplay scripts inactive until Unity has removed them.
+        var artwork = new GameObject("Artwork");
+        artwork.SetActive(false);
+        artwork.transform.SetParent(card, false);
+        artwork.transform.localScale = Vector3.one * PixelsPerUnit;
+        GameObject model = prefab != null ? Instantiate(prefab, artwork.transform, false) : null;
+        bool waitForRemoval = false;
+        if (model != null)
         {
-            ShowPreview(null, null);
-            if (currentInfo != null)
-                currentInfo.gameObject.SetActive(false);
-            return;
+            model.transform.localPosition = Vector3.zero;
+            model.SetActive(true);
+            foreach (var body in model.GetComponentsInChildren<Rigidbody2D>(true)) body.simulated = false;
+            foreach (var hitbox in model.GetComponentsInChildren<Collider2D>(true)) hitbox.enabled = false;
+            foreach (var animator in model.GetComponentsInChildren<Animator>(true)) animator.fireEvents = false;
+            foreach (var group in model.GetComponentsInChildren<SortingGroup>(true)) group.enabled = false;
+            foreach (var script in model.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (script == null) continue;
+                if (Application.isPlaying)
+                {
+                    Destroy(script);
+                    waitForRemoval = true;
+                }
+                else DestroyImmediate(script);
+            }
         }
 
-        var (catalogIndex, presentation) = rows[selectedRow];
-        Sprite fallback = selectedCategory == 1 && catalogIndex < playerSprites.Length ? playerSprites[catalogIndex] : item.Sprite;
-        ShowPreview(presentation?.showcasePrefab, fallback);
-
-        if (currentInfo == null)
+        Transform marker = model != null ? model.transform.Find("txt pos") : null;
+        SpriteRenderer background = marker != null ? model.GetComponent<SpriteRenderer>() : null;
+        if (background == null)
         {
-            if (defaultInformationPrefab == null) return;
-            currentInfo = Instantiate(defaultInformationPrefab, informationCanvas, false);
-            currentInfo.Bind();
+            background = artwork.AddComponent<SpriteRenderer>();
+            background.sprite = boxSprite;
+            if (model == null)
+            {
+                var fallback = new GameObject("Product", typeof(SpriteRenderer)).GetComponent<SpriteRenderer>();
+                fallback.transform.SetParent(artwork.transform, false);
+                fallback.sprite = selectedCategory == 1 && catalogIndex < playerSprites.Length
+                    ? playerSprites[catalogIndex] : section.GetShopItem(catalogIndex).Sprite;
+                model = fallback.gameObject;
+            }
+            FitProduct(model, artwork.transform);
         }
-        currentInfo.gameObject.SetActive(true);
-        currentInfo.Show(item, confirmingPurchase);
+        textPosition = marker != null ? (Vector2)card.InverseTransformPoint(marker.position) : new Vector2(62f, 0f);
+        buttonAnchor = model.transform.Find("button pos");
+        if (buttonAnchor == null)
+        {
+            buttonAnchor = new GameObject("button pos").transform;
+            buttonAnchor.SetParent(artwork.transform, false);
+            buttonAnchor.position = card.TransformPoint(new Vector2(card.rect.xMax - 47f, card.rect.yMin + 18f));
+        }
+        // Some authored child renderers use lower sorting orders than the box itself.
+        background.sortingOrder = -1;
+        foreach (var sprite in artwork.GetComponentsInChildren<SpriteRenderer>(true))
+            sprite.maskInteraction = SpriteMaskInteraction.VisibleInsideMask;
+        if (waitForRemoval) StartCoroutine(ShowAfterScriptsRemoved(artwork));
+        else artwork.SetActive(true);
+        return background;
     }
 
-    private static float PreviewFit(Vector3 size) =>
-        Mathf.Min(2.45f / Mathf.Max(size.x, 0.01f), 1.5f / Mathf.Max(size.y, 0.01f));
-
-    private void ShowPreview(GameObject prefab, Sprite fallback)
+    private static void FitProduct(GameObject model, Transform parent)
     {
-        if (showcaseRoot != null && prefab != null && prefab == currentShowcasePrefab)
-            return;
-
-        ClearPreview();
-        showcase.sprite = prefab == null ? fallback : null;
-        showcase.transform.localScale = showcaseScale;
-        if (prefab == null)
-        {
-            if (fallback != null)
-                showcase.transform.localScale *= PreviewFit(fallback.bounds.size);
-            return;
-        }
-
-        currentShowcasePrefab = prefab;
-        showcaseRoot = new GameObject("Shop Preview", typeof(SortingGroup));
-        showcaseRoot.SetActive(false);
-        showcaseRoot.transform.SetParent(showcase.transform, false);
-        var group = showcaseRoot.GetComponent<SortingGroup>();
-        group.sortingLayerID = showcase.sortingLayerID;
-        group.sortingOrder = showcase.sortingOrder;
-
-        // Keep the clone inactive until gameplay components are gone, including Awake handlers.
-        GameObject model = Instantiate(prefab, showcaseRoot.transform, false);
-        model.transform.localPosition = Vector3.zero;
-        model.SetActive(true);
-        foreach (var body in model.GetComponentsInChildren<Rigidbody2D>(true)) body.simulated = false;
-        foreach (var hitbox in model.GetComponentsInChildren<Collider2D>(true)) hitbox.enabled = false;
-        foreach (var canvas in model.GetComponentsInChildren<Canvas>(true)) canvas.enabled = false;
-        foreach (var animator in model.GetComponentsInChildren<Animator>(true)) animator.fireEvents = false;
-        var scripts = model.GetComponentsInChildren<MonoBehaviour>(true);
-        foreach (var script in scripts)
-        {
-            if (script == null) continue;
-            if (Application.isPlaying) Destroy(script);
-            else DestroyImmediate(script);
-        }
-        if (Application.isPlaying && scripts.Length > 0)
-            StartCoroutine(ShowAfterScriptsRemoved(showcaseRoot));
-        else
-            FitPreview(showcaseRoot);
-    }
-
-    private System.Collections.IEnumerator ShowAfterScriptsRemoved(GameObject root)
-    {
-        yield return null;
-        if (root != null && root == showcaseRoot)
-            FitPreview(root);
-    }
-
-    private void FitPreview(GameObject root)
-    {
-        root.SetActive(true);
         Bounds? bounds = null;
-        foreach (var part in root.GetComponentsInChildren<SpriteRenderer>())
+        foreach (var part in model.GetComponentsInChildren<SpriteRenderer>(true))
         {
             if (!part.enabled || part.sprite == null) continue;
             Bounds combined = bounds ?? part.bounds;
@@ -316,18 +284,40 @@ public sealed class VillageShopPanel : MonoBehaviour
             bounds = combined;
         }
         if (!bounds.HasValue) return;
-
-        Transform anchor = showcase.transform;
-        float fit = PreviewFit(anchor.InverseTransformVector(bounds.Value.size));
-        root.transform.localScale = Vector3.one * fit;
-        root.transform.localPosition = -anchor.InverseTransformPoint(bounds.Value.center) * fit;
+        Vector3 size = parent.InverseTransformVector(bounds.Value.size);
+        float fit = Mathf.Min(1.1f / Mathf.Max(size.x, 0.01f), 1.4f / Mathf.Max(size.y, 0.01f));
+        model.transform.localPosition = Vector3.left * 0.53f - parent.InverseTransformPoint(bounds.Value.center) * fit;
+        model.transform.localScale *= fit;
     }
 
-    private void ClearPreview()
+    private static System.Collections.IEnumerator ShowAfterScriptsRemoved(GameObject artwork)
     {
-        DeliveryView.Remove(showcaseRoot);
-        showcaseRoot = null;
-        currentShowcasePrefab = null;
+        yield return null;
+        if (artwork != null) artwork.SetActive(true);
+    }
+
+    private void SelectRow(int index)
+    {
+        selectedRow = index;
+        confirmingPurchase = false;
+        RefreshSelectedItem();
+    }
+
+    internal void RefreshSelectedItem()
+    {
+        ShopSectionUI section = sections[selectedCategory];
+        bool canBuy = false;
+        for (int i = 0; i < cards.Count; i++)
+        {
+            var (background, original, info) = cards[i];
+            bool selected = i == selectedRow;
+            background.color = selected ? original * selectedTint : original;
+            ShopItem item = section.GetShopItem(rows[i].catalogIndex);
+            if (selected) canBuy = item.CanBuy;
+            info.Show(item, selected && item.CanBuy && confirmingPurchase,
+                item.CanBuy ? buyButtonPrefab : unavailableButtonPrefab);
+        }
+        if (!canBuy) confirmingPurchase = false;
     }
 
     private void BuySelectedItem()
@@ -362,14 +352,6 @@ public sealed class VillageShopPanel : MonoBehaviour
 
         item = default;
         return false;
-    }
-
-    private void SetPurchaseButtons(bool canBuy)
-    {
-        if (buyButton != null)
-            buyButton.gameObject.SetActive(canBuy);
-        if (unavailableButton != null)
-            unavailableButton.SetActive(!canBuy);
     }
 
     private bool CanScroll => listScroll.content.rect.height > listScroll.viewport.rect.height;
@@ -412,7 +394,6 @@ public sealed class VillageShopPanel : MonoBehaviour
 
     private void OnDisable()
     {
-        ClearPreview();
         if (DeliveryRuntime.Current != null)
             DeliveryRuntime.Current.CancelDrag(this);
     }
@@ -420,7 +401,8 @@ public sealed class VillageShopPanel : MonoBehaviour
     private void OnDestroy()
     {
         DestroySelectionSprite(iconSelectionSprite);
-        DestroySelectionSprite(rowSelectionSprite);
+        if (Application.isPlaying) Destroy(maskSprite);
+        else DestroyImmediate(maskSprite);
     }
 
     private void RefreshSelectionStyle()
@@ -428,7 +410,6 @@ public sealed class VillageShopPanel : MonoBehaviour
         listBoxPrefab.TryGetComponent(out VillageShopSelectionStyle style);
         selectionColor = style != null ? style.SelectionColor : VillageShopSelectionStyle.DefaultColor;
         iconSelectionScale = style != null ? style.IconScale : VillageShopSelectionStyle.DefaultIconScale;
-        Vector2 rowScale = style != null ? style.ListBoxScale : VillageShopSelectionStyle.DefaultListBoxScale;
         float sharpness = style != null ? style.EdgeSharpness : VillageShopSelectionStyle.DefaultSharpness;
         bool sharpnessChanged = !Mathf.Approximately(edgeSharpness, sharpness);
 
@@ -437,15 +418,8 @@ public sealed class VillageShopPanel : MonoBehaviour
         if (iconSelectionSprite == null || sharpnessChanged)
         {
             DestroySelectionSprite(iconSelectionSprite);
-            iconSelectionSprite = CreateSelectionSprite(new Vector2(64f, 64f), Vector2.zero, featherScale);
+            iconSelectionSprite = CreateSelectionSprite(new Vector2(64f, 64f), featherScale);
         }
-        if (rowSelectionSprite == null || sharpnessChanged || rowSelectionScale != rowScale)
-        {
-            DestroySelectionSprite(rowSelectionSprite);
-            // Cut out the center so the translucent row background keeps its original color.
-            rowSelectionSprite = CreateSelectionSprite(Vector2.Scale(RowSize, rowScale), RowSize, featherScale);
-        }
-        rowSelectionScale = rowScale;
     }
 
     private static void DestroySelectionSprite(Sprite sprite)
@@ -530,16 +504,13 @@ public sealed class VillageShopPanel : MonoBehaviour
             label.font = GameTextFont.ForLegacyText;
     }
 
-    private static Sprite CreateSelectionSprite(Vector2 size, Vector2 cutoutSize, float featherScale)
+    private static Sprite CreateSelectionSprite(Vector2 size, float featherScale)
     {
         const float cornerRadius = 14f;
-        const float cutoutRadius = 11f;
-        bool hasCutout = cutoutSize != Vector2.zero;
-        float feather = (hasCutout ? 2.5f : 5f) * featherScale;
+        float feather = 5f * featherScale;
         int width = Mathf.Clamp(Mathf.CeilToInt(size.x), 1, 1024);
         int height = Mathf.Clamp(Mathf.CeilToInt(size.y), 1, 1024);
         Vector2 outerHalf = (size - Vector2.one) * 0.5f;
-        Vector2 cutoutHalf = (cutoutSize + Vector2.one) * 0.5f;
         var texture = new Texture2D(width, height, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
         var pixels = new Color32[width * height];
         for (int y = 0; y < height; y++)
@@ -549,14 +520,12 @@ public sealed class VillageShopPanel : MonoBehaviour
                 var point = new Vector2(((x + 0.5f) / width - 0.5f) * size.x,
                     ((y + 0.5f) / height - 0.5f) * size.y);
                 float alpha = Mathf.SmoothStep(0f, 1f, RoundedRectDepth(point, outerHalf, cornerRadius) / feather);
-                if (hasCutout)
-                    alpha *= Mathf.Clamp01(-RoundedRectDepth(point, cutoutHalf, cutoutRadius) / featherScale);
                 pixels[y * width + x] = new Color32(255, 255, 255, (byte)(alpha * 255f));
             }
         }
         texture.SetPixels32(pixels);
         texture.Apply(false, true);
-        Vector4 border = hasCutout ? Vector4.zero : new Vector4(20, 20, 20, 20);
+        Vector4 border = new Vector4(20, 20, 20, 20);
         return Sprite.Create(texture, new Rect(0, 0, width, height), new Vector2(0.5f, 0.5f), PixelsPerUnit,
             0, SpriteMeshType.FullRect, border);
     }

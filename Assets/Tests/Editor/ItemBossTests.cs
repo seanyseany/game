@@ -517,6 +517,43 @@ public sealed class ItemBossTests
     }
 
     [UnityTest]
+    public IEnumerator TwoWavesReusePrewarmedOxygenWithoutRageSubscriptions()
+    {
+        var template = LoadPrefab();
+        var pool = ObjectPool.Instance;
+        typeof(ItemBoss).GetMethod("PreparePools", Private).Invoke(template, new object[] { pool });
+        var available = pool.GetComponentsInChildren<ItemBossDrop>(true);
+        var parts = pool.GetComponentsInChildren<AnimatorAutoDespawn>(true);
+        var half = typeof(ItemBoss).GetMethod("SpawnDestroyParts", Private);
+        var defeat = typeof(ItemBoss).GetMethod("Defeat", Private);
+        var handlers = GameData.OnRageStart;
+
+        for (int wave = 0; wave < 2; wave++)
+        {
+            foreach (Vector3 position in Positions)
+            {
+                var boss = Object.Instantiate(template, position, Quaternion.identity);
+                half.Invoke(boss, new object[] { pool, true });
+                defeat.Invoke(boss, null);
+            }
+            var activeParts = Object.FindObjectsByType<AnimatorAutoDespawn>(FindObjectsSortMode.None);
+            Assert.That(activeParts, Is.SubsetOf(parts));
+            foreach (var part in activeParts) Assert.IsTrue(pool.TryReturnActive(part.gameObject));
+        }
+
+        var drops = Object.FindObjectsByType<ItemBossDrop>(FindObjectsSortMode.None);
+        Assert.That(drops.Length, Is.EqualTo(2 * Positions.Length));
+        Assert.That(drops, Is.SubsetOf(available));
+        Assert.That(GameData.OnRageStart, Is.SameAs(handlers));
+        var pickups = drops.SelectMany(drop => drop.GetComponentsInChildren<O2>()).ToArray();
+        Assert.IsNotEmpty(pickups);
+        GameData.OnRageStart?.Invoke();
+        Assert.That(pickups.All(pickup => !pickup.GetComponent<Animator>().enabled), Is.True);
+        foreach (var drop in drops) Assert.IsTrue(pool.TryReturnActive(drop.gameObject));
+        yield break;
+    }
+
+    [UnityTest]
     public IEnumerator OxygenGroupWaitsForEachPickupAndRestoresEverySpriteWhenReused()
     {
         const string arcadePrefabs = "Assets/Prefabs/Arcade/";
@@ -638,8 +675,10 @@ public sealed class ItemBossTests
             initialPositions = bodies.Select(body => body.transform.localPosition).ToArray();
             Collider2D[] colliders = drop.GetComponentsInChildren<Collider2D>();
             Assert.That(colliders.Count(collider => collider.isTrigger && !collider.enabled), Is.EqualTo(bodyCount));
+            var bounce = AssetDatabase.LoadAssetAtPath<PhysicsMaterial2D>("Assets/Prefabs/Arcade/O2sBounce.physicsMaterial2D");
+            Assert.That(bounce.bounciness, Is.GreaterThan(0f));
             Assert.That(colliders.Count(collider => !collider.isTrigger && collider.enabled &&
-                collider.sharedMaterial != null && collider.sharedMaterial.bounciness == 0.5f), Is.EqualTo(bodyCount));
+                collider.sharedMaterial == bounce), Is.EqualTo(bodyCount));
 
             Rigidbody2D lowest = bodies.OrderBy(body => body.position.y).First();
             bool bounced = false;
@@ -665,6 +704,12 @@ public sealed class ItemBossTests
         ItemBoss prefab = LoadPrefab();
         const string bossTag = "Boundary test bosses";
         pool.RegisterPool(bossTag, prefab.gameObject, 1);
+        GameObject liveBoss = pool.SpawnFromPool(bossTag, Vector3.left * 13f, Quaternion.identity);
+        liveBoss.GetComponent<ItemBoss>().Reinit();
+        liveBoss.SendMessage("Update");
+        Assert.IsTrue(liveBoss.activeSelf);
+        Assert.IsTrue(pool.TryReturnActive(liveBoss));
+
         var positions = new[] { Vector3.left * 24f, Vector3.down * 10f, Vector3.up * 10f };
         foreach (Vector3 position in positions)
         {
@@ -681,6 +726,10 @@ public sealed class ItemBossTests
         typeof(ItemBoss).GetMethod("Defeat", Private).Invoke(source, null);
         ItemBossDrop[] drops = Object.FindObjectsByType<ItemBossDrop>(FindObjectsSortMode.None);
         Assert.That(drops, Has.Length.EqualTo(positions.Length));
+        drops[0].transform.position = Vector3.left * 12f;
+        drops[0].SendMessage("Update");
+        Assert.IsTrue(drops[0].gameObject.activeSelf);
+        positions[0] = Vector3.left * 13f;
         for (int i = 0; i < drops.Length; i++)
         {
             drops[i].transform.position = positions[i];
@@ -695,7 +744,7 @@ public sealed class ItemBossTests
     [UnityTest]
     public IEnumerator OxygenGroupHidesOnlyMembersThatLeaveTheDespawnBounds()
     {
-        ItemBoss boss = Object.Instantiate(LoadPrefab());
+        ItemBoss boss = Object.Instantiate(LoadPrefab(), Vector3.right * 4f, Quaternion.identity);
         var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Arcade/O2s.prefab");
         typeof(ItemBoss).GetField("itemPrefabs", Private).SetValue(boss, new[] { prefab });
         typeof(ItemBoss).GetMethod("Defeat", Private).Invoke(boss, null);
@@ -703,15 +752,16 @@ public sealed class ItemBossTests
         Rigidbody2D[] bodies = drop.GetComponentsInChildren<Rigidbody2D>();
         Assert.That(bodies.Length, Is.GreaterThan(3));
 
-        bodies[0].transform.position = Vector3.left * 24f;
+        bodies[0].transform.position = Vector3.left * 13f;
         bodies[1].transform.position = Vector3.down * 9f;
         bodies[2].transform.position = Vector3.up * 9f;
+        bodies[3].transform.position = Vector3.left * 12.99f;
         drop.SendMessage("Update");
 
         Assert.That(bodies.Take(3).All(body => !body.gameObject.activeSelf), Is.True);
         Assert.That(bodies.Skip(3).All(body => body.gameObject.activeInHierarchy), Is.True);
         foreach (Rigidbody2D body in bodies.Skip(3))
-            body.transform.position = Vector3.down * 9f;
+            body.transform.position = Vector3.left * 13.01f;
         drop.SendMessage("Update");
         Assert.That(drop.gameObject.activeSelf, Is.False);
         Assert.That(drop.transform.parent, Is.EqualTo(ObjectPool.Instance.transform));

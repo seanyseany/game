@@ -1481,27 +1481,41 @@ public sealed class TycoonWorkflowTests
             var scroll = panel.GetComponentInChildren<ScrollRect>();
             Assert.IsNotNull(scroll.viewport.GetComponent<RectMask2D>());
             Assert.Greater(scroll.content.childCount, 4);
+            var range = panel.transform.Find("shop ui box range").GetComponent<BoxCollider2D>();
+            Assert.That(Vector2.Distance(range.size * 100f, scroll.viewport.rect.size), Is.LessThan(0.01f));
+            Assert.That(Vector3.Distance(range.transform.TransformPoint(range.offset), scroll.viewport.position), Is.LessThan(0.001f));
+            var mask = range.GetComponentInChildren<SpriteMask>();
+            Assert.IsNotNull(mask.sprite);
+            var first = scroll.content.GetChild(0);
             var secondRow = scroll.content.GetChild(1).GetComponent<Button>();
-            Assert.AreEqual("list box(Clone)", secondRow.name);
-            var rowLabel = secondRow.GetComponentInChildren<TMP_Text>();
+            Assert.AreEqual(panel.transform.Find("shop ui box left pos").position.x, first.position.x, 0.001f);
+            Assert.AreEqual(panel.transform.Find("shop ui box right pos").position.x, secondRow.transform.position.x, 0.001f);
+            Assert.AreEqual(first.position.y, secondRow.transform.position.y, 0.001f);
+            Assert.Less(scroll.content.GetChild(2).position.y, first.position.y);
+            var rowLabel = secondRow.GetComponentInChildren<Text>();
             Assert.IsNotNull(rowLabel);
             Assert.That(rowLabel.text, Is.Not.Empty.And.Not.EqualTo("List Item"));
             Assert.IsFalse(rowLabel.raycastTarget);
-            GameObject buy = panel.transform.Find("buy button").gameObject;
-            GameObject unavailable = panel.transform.Find("x button").gameObject;
-            int backdropOrder = panel.GetComponent<SpriteRenderer>().sortingOrder;
-            foreach (GameObject purchaseState in new[] { buy, unavailable })
-            {
-                var sprite = purchaseState.GetComponent<SpriteRenderer>();
-                Assert.IsNotNull(sprite.sprite);
-                Assert.Greater(sprite.sortingOrder, backdropOrder);
-            }
-            Assert.AreNotEqual(buy.activeSelf, unavailable.activeSelf);
+            GameObject buy = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/UI/buy button.prefab");
+            GameObject unavailable = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/UI/x button.prefab");
+            Assert.IsNotNull(buy.GetComponent<SpriteRenderer>().sprite);
+            Assert.IsNotNull(unavailable.GetComponent<SpriteRenderer>().sprite);
+            var firstBox = first.Find("Artwork").GetChild(0).GetComponent<SpriteRenderer>();
+            var secondBox = secondRow.transform.Find("Artwork").GetChild(0).GetComponent<SpriteRenderer>();
+            var original = firstBox.color;
+            first.GetComponent<Button>().onClick.Invoke();
+            Assert.AreNotEqual(original, firstBox.color);
             secondRow.onClick.Invoke();
-            Assert.AreNotEqual(buy.activeSelf, unavailable.activeSelf);
-            Assert.IsNull(panel.GetComponentInChildren<VillageShopItemInfo>().GetComponentInChildren<Button>());
-            Assert.IsTrue(secondRow.transform.Find("Selection").GetComponent<Image>().enabled);
-            Assert.IsFalse(scroll.content.GetChild(0).Find("Selection").GetComponent<Image>().enabled);
+            foreach (var info in panel.GetComponentsInChildren<VillageShopItemInfo>())
+            {
+                var action = info.GetComponentInChildren<Button>();
+                Assert.IsNotNull(action);
+                Assert.AreSame((action.interactable ? buy : unavailable).GetComponent<SpriteRenderer>().sprite,
+                    action.image.sprite);
+            }
+            Assert.AreEqual(original, firstBox.color);
+            Assert.Greater(secondBox.color.r, secondBox.color.g);
+            Assert.Greater(secondBox.color.g, secondBox.color.b);
             var track = panel.GetComponentsInChildren<BoxCollider2D>().Single(collider => collider.name == "scroll bar");
             var thumb = track.GetComponentInChildren<BoxCollider2D>(true).transform.Find("scroll Button").GetComponent<BoxCollider2D>();
             Canvas.ForceUpdateCanvases();
@@ -1534,6 +1548,69 @@ public sealed class TycoonWorkflowTests
     }
 
     [Test]
+    public void PlayBrowsesRegisteredMapsAndStopsAtTheLockedPreview()
+    {
+        var property = typeof(VillageManagement).GetProperty("Instance");
+        VillageManagement previous = VillageManagement.Instance;
+        property.SetValue(null, village);
+        try
+        {
+            var play = Root("Play").AddComponent<Play>();
+            Set(play, "playUiPrefab", AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/UI/Play UI.prefab"));
+            village.SaveData.purchasedPlayerTypes = new List<int> { 1 };
+            play.OpenPlayMenu();
+            var panel = (GameObject)typeof(Play).GetField("panelRoot", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(play);
+            var options = panel.GetComponentInChildren<VillagePlayOptions>();
+            var settings = new SerializedObject(options);
+            var maps = settings.FindProperty("mapSprites");
+            var first = (Sprite)maps.GetArrayElementAtIndex(0).objectReferenceValue;
+            var locked = (Sprite)settings.FindProperty("lockedMapSprite").objectReferenceValue;
+            var preview = (SpriteRenderer)settings.FindProperty("mapPreview").objectReferenceValue;
+            Assert.AreEqual("map pos", preview.name.Trim());
+            var start = panel.transform.Find("play button").GetComponent<SpriteRenderer>();
+            Color enabledColor = start.color;
+            void Press(string name, int finger) =>
+                Call(panel.transform.Find(name).GetComponent<DeliveryPointer>(), "Press", Vector2.zero, finger);
+
+            Assert.IsNotNull(first);
+            Assert.IsNotNull(locked);
+            Assert.AreSame(first, preview.sprite);
+            Set(options, "mapSprites", new[] { first });
+            Press("button left", -1);
+            Assert.AreSame(first, preview.sprite);
+            Press("button right", 0);
+            Assert.AreSame(locked, preview.sprite);
+            Assert.AreNotEqual(enabledColor, start.color);
+            Call(play, "StartSelectedArcade");
+            Assert.IsTrue(panel.activeSelf);
+            Press("button right", -1);
+            Assert.AreSame(locked, preview.sprite);
+            Press("button left", 0);
+            Assert.AreSame(first, preview.sprite);
+            Assert.AreEqual(enabledColor, start.color);
+
+            var second = DigitSprite("Second map");
+            Set(options, "mapSprites", new[] { first, second });
+            Press("button right", -1);
+            Assert.AreSame(second, preview.sprite);
+            for (int i = 0; i < 3; i++)
+            {
+                Call(play, "SelectDifficulty", i);
+                Assert.AreEqual(i, village.SelectedArcadeDifficultyIndex);
+                Assert.AreSame(second, preview.sprite);
+            }
+            Press("button right", 0);
+            Assert.AreSame(locked, preview.sprite);
+            Press("button left", -1);
+            Assert.AreSame(second, preview.sprite);
+            play.ClosePlayMenu();
+            play.OpenPlayMenu();
+            Assert.AreSame(first, preview.sprite);
+        }
+        finally { property.SetValue(null, previous); }
+    }
+
+    [Test]
     public void PlayUsesTheAuthoredOptionsAndRestoresTheSelectedPlayerAndLevel()
     {
         var property = typeof(VillageManagement).GetProperty("Instance");
@@ -1558,7 +1635,7 @@ public sealed class TycoonWorkflowTests
             {
                 var position = (Collider2D)players.GetArrayElementAtIndex(i).objectReferenceValue;
                 Call(position.GetComponent<DeliveryPointer>(), "Press", Vector2.zero, -1);
-                Assert.AreEqual(position.transform.position, playerRedLine.position);
+                Assert.Less(Vector3.Distance(position.transform.position, playerRedLine.position), 0.0001f);
                 var preview = serialized.FindProperty("playerSprites").GetArrayElementAtIndex(i).objectReferenceValue;
                 Assert.IsNotNull(preview);
                 Assert.AreSame(preview, showcase.sprite);
@@ -1569,14 +1646,16 @@ public sealed class TycoonWorkflowTests
             {
                 var position = (Collider2D)levels.GetArrayElementAtIndex(i).objectReferenceValue;
                 Call(position.GetComponent<DeliveryPointer>(), "Press", Vector2.zero, -1);
-                Assert.AreEqual(position.transform.position, levelRedLine.position);
+                Assert.Less(Vector3.Distance(position.transform.position, levelRedLine.position), 0.0001f);
                 Assert.AreEqual(i, village.SelectedArcadeDifficultyIndex);
             }
             play.ClosePlayMenu();
             play.OpenPlayMenu();
             Assert.AreSame(playerRedLine, panel.transform.Find("Player redLine(Clone)"));
-            Assert.AreEqual(((Collider2D)players.GetArrayElementAtIndex(3).objectReferenceValue).transform.position, playerRedLine.position);
-            Assert.AreEqual(((Collider2D)levels.GetArrayElementAtIndex(2).objectReferenceValue).transform.position, levelRedLine.position);
+            var selectedPlayer = (Collider2D)players.GetArrayElementAtIndex(3).objectReferenceValue;
+            var selectedLevel = (Collider2D)levels.GetArrayElementAtIndex(2).objectReferenceValue;
+            Assert.Less(Vector3.Distance(selectedPlayer.transform.position, playerRedLine.position), 0.0001f);
+            Assert.Less(Vector3.Distance(selectedLevel.transform.position, levelRedLine.position), 0.0001f);
         }
         finally { property.SetValue(null, previous); }
     }

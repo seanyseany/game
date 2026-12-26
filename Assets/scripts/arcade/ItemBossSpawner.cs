@@ -66,7 +66,7 @@ public class ItemBossSpawner : MonoBehaviour
             return;
 
         nextSpawnTime = Time.time + Mathf.Max(0.01f, spawnInterval);
-        int spawnCount = Mathf.Min(Random.Range(2, 4), worldPositions.Length);
+        int spawnCount = Mathf.Min(Random.Range(2, ItemBoss.MaxWaveSize + 1), worldPositions.Length);
         int firstIndex = Random.Range(0, worldPositions.Length);
         Spawn(pool, worldPositions[firstIndex]);
 

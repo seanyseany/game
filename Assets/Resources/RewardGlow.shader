@@ -3,6 +3,7 @@ Shader "Blood Village/Reward Glow"
     Properties
     {
         [PerRendererData] _MainTex ("Sprite Texture", 2D) = "white" {}
+        [PerRendererData] _AlphaThreshold ("Minimum Sprite Alpha", Range(0,1)) = 0
         _Color ("Tint", Color) = (1,1,1,1)
         [HideInInspector] _RendererColor ("Renderer Color", Color) = (1,1,1,1)
         [HideInInspector] _Flip ("Flip", Vector) = (1,1,1,1)
@@ -26,9 +27,12 @@ Shader "Blood Village/Reward Glow"
             #pragma multi_compile _ ETC1_EXTERNAL_ALPHA
             #include "UnitySprites.cginc"
 
+            half _AlphaThreshold;
+
             fixed4 GlowFragment(v2f input) : SV_Target
             {
-                return fixed4(input.color.rgb, input.color.a * SampleSpriteTexture(input.texcoord).a);
+                half alpha = SampleSpriteTexture(input.texcoord).a;
+                return fixed4(input.color.rgb, input.color.a * alpha * step(_AlphaThreshold, alpha));
             }
             ENDCG
         }

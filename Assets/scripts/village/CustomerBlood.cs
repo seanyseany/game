@@ -9,10 +9,7 @@ public class CustomerBlood : MonoBehaviour
 {
     private const float LiftUseBlockAfterSpawnSeconds = 5f;
     private const int MaxLiftUsesPerTrip = 2;
-    private const float SatisfactionEmojiHoldDuration = 1f;
-    private const float SatisfactionEmojiFadeDuration = 0.5f;
     private const float SurpriseDuration = 0.15f;
-    private const int MinimumEmojiSortingOrder = 400;
     private const int MutantSortingOrder = 199;
     private const float MutantAimSpeedMultiplier1 = 1.9f;
     private const float MutantAimSpeedMultiplier2 = 2.2f;
@@ -65,6 +62,12 @@ public class CustomerBlood : MonoBehaviour
     [SerializeField] private Sprite[] mutantDestroySprites;
     [SerializeField, Min(0.01f)] private float mutantDestroyFrameSeconds = 0.08f;
 
+    [Header("Mutant Score")]
+    [SerializeField, Min(1), Tooltip("제한 시간과 관계없이 이 뮤턴트를 처치할 때 지급하는 마을 점수입니다.")]
+    private int villageScorePerKill = 5;
+    [SerializeField, Tooltip("루트 바로 아래에 둔 점수 표시 위치와 회전입니다. 좌우 방향 전환에 영향을 받지 않습니다.")] private Transform pointNum;
+    [SerializeField] private Color scoreTextColor = new Color32(255, 243, 178, 255);
+
     [Header("Mutant Jump")]
     [SerializeField, Tooltip("Visual에 있는 스나이퍼 피격 전용 콜라이더")] private Collider2D mutantHitbox;
     [SerializeField, Tooltip("점프 중 사용할 이미지 한 장. 비워 두면 기본 뮤턴트 이미지를 사용합니다.")] private Sprite jumpSprite;
@@ -78,8 +81,6 @@ public class CustomerBlood : MonoBehaviour
     private bool defaultSortAtRoot;
     private Coroutine lifeRoutine;
     private Coroutine moveRoutine;
-    private Coroutine satisfactionEmojiRoutine;
-    private GameObject satisfactionEmojiInstance;
     private Coroutine surpriseRoutine;
     private bool surprisePendingAfterTrade;
     private Sprite normalSprite;
@@ -139,6 +140,12 @@ public class CustomerBlood : MonoBehaviour
     private float? jumpWaitRemaining;
     private float? jumpStartedAt;
     internal Collider2D ShotCollider => mutantHitbox != null ? mutantHitbox : bodyCollider;
+    internal int VillageScorePerKill => Mathf.Max(1, villageScorePerKill);
+    // Keep the marker's authored offset and tilt without inheriting the customer's 180° turn.
+    internal Pose ScorePose => pointNum != null
+        ? new Pose(transform.position + Vector3.Scale(pointNum.localPosition, transform.lossyScale), pointNum.localRotation)
+        : new Pose(transform.position, Quaternion.identity);
+    internal Color ScoreTextColor => scoreTextColor;
     private Sprite CurrentMutantSprite => mutantHitSpriteUntil.HasValue ? mutantHitSprite :
         jumpStartedAt.HasValue && jumpSprite != null ? jumpSprite : mutantSprite;
     public string SpawnEntryId => spawnEntryId;
@@ -238,7 +245,6 @@ public class CustomerBlood : MonoBehaviour
         Sniper.Active?.ForgetCustomer(this);
         CancelLiftTransport();
         if (ownerEntranceManagement != null) ownerEntranceManagement.NotifyCustomerDespawned(this);
-        ClearSatisfactionEmoji();
         ClearSurprise();
     }
 
@@ -333,73 +339,6 @@ public class CustomerBlood : MonoBehaviour
     {
         if (spriteRenderer != null)
             spriteRenderer.sprite = mutantRevealed && mutantSprite != null ? CurrentMutantSprite : normalSprite;
-    }
-
-    public void ShowSatisfactionEmoji(GameObject prefab)
-    {
-        if (!isActiveAndEnabled || prefab == null) return;
-        ClearSatisfactionEmoji();
-        satisfactionEmojiInstance = Instantiate(prefab, transform.position, Quaternion.identity);
-        // SatisfactionEmojiRoutine controls the hold and fade.
-        foreach (ArcadePopup popup in satisfactionEmojiInstance.GetComponentsInChildren<ArcadePopup>(true))
-            popup.enabled = false;
-        satisfactionEmojiRoutine = StartCoroutine(SatisfactionEmojiRoutine());
-    }
-
-    private IEnumerator SatisfactionEmojiRoutine()
-    {
-        SortingGroup emojiSorting = EnsureEmojiSorting(satisfactionEmojiInstance);
-        SpriteRenderer[] sprites = satisfactionEmojiInstance.GetComponentsInChildren<SpriteRenderer>(true);
-        Color[] colors = new Color[sprites.Length];
-        for (int i = 0; i < sprites.Length; i++) colors[i] = sprites[i].color;
-        float elapsed = 0f;
-        while (satisfactionEmojiInstance != null && elapsed < SatisfactionEmojiHoldDuration + SatisfactionEmojiFadeDuration)
-        {
-            FollowEmoji(satisfactionEmojiInstance, emojiSorting);
-            float alpha = 1f - Mathf.Clamp01((elapsed - SatisfactionEmojiHoldDuration) / SatisfactionEmojiFadeDuration);
-            for (int i = 0; i < sprites.Length; i++)
-            {
-                if (sprites[i] == null) continue;
-                Color color = colors[i];
-                color.a *= alpha;
-                sprites[i].color = color;
-            }
-            yield return null;
-            elapsed += Time.deltaTime;
-        }
-        satisfactionEmojiRoutine = null;
-        ClearSatisfactionEmoji();
-    }
-
-    private SortingGroup EnsureEmojiSorting(GameObject emoji)
-    {
-        SortingGroup group = emoji.GetComponent<SortingGroup>();
-        if (group == null) group = emoji.AddComponent<SortingGroup>();
-        // The outer group controls world sorting; child sprite orders alone cannot raise it.
-        int order = Mathf.Max(MinimumEmojiSortingOrder, group.sortingOrder);
-        foreach (SpriteRenderer sprite in emoji.GetComponentsInChildren<SpriteRenderer>(true))
-            order = Mathf.Max(order, sprite.sortingOrder);
-        group.sortingOrder = order;
-        return group;
-    }
-
-    private void FollowEmoji(GameObject emoji, SortingGroup group)
-    {
-        emoji.transform.position = transform.position;
-        group.sortingLayerID = sortingGroup.sortingLayerID;
-        group.sortingOrder = Mathf.Max(group.sortingOrder, sortingGroup.sortingOrder + 1);
-    }
-
-    private void ClearSatisfactionEmoji()
-    {
-        if (satisfactionEmojiRoutine != null) StopCoroutine(satisfactionEmojiRoutine);
-        satisfactionEmojiRoutine = null;
-        if (satisfactionEmojiInstance != null)
-        {
-            satisfactionEmojiInstance.SetActive(false);
-            Destroy(satisfactionEmojiInstance);
-        }
-        satisfactionEmojiInstance = null;
     }
 
     public static void CancelBuildingInteractions(Building building)
@@ -950,7 +889,6 @@ public class CustomerBlood : MonoBehaviour
         mutantRevealed = false;
         mutantBeingDestroyed = false;
         aimSpeedMultiplier = null;
-        ClearSatisfactionEmoji();
         ClearSurprise();
         if (moveRoutine != null)
         {
@@ -1878,7 +1816,6 @@ public class CustomerBlood : MonoBehaviour
     private void SetTemporaryVisibility(bool visible)
     {
         RefreshSpriteRendererCache();
-        if (satisfactionEmojiInstance != null) satisfactionEmojiInstance.SetActive(visible);
 
         if (bodyCollider != null)
             bodyCollider.enabled = visible;

@@ -15,6 +15,7 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
 
     [SerializeField] private Button sniperIcon;
     [SerializeField] private GameObject sniperHandlePrefab;
+    [SerializeField] private GameObject[] hideWhileSniping = System.Array.Empty<GameObject>();
 
     [Header("Screen Shake")]
     [SerializeField, Min(0f), Tooltip("좌우 최대 이동 거리")] private float shakeRange = 0.05f;
@@ -22,6 +23,7 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
     [SerializeField, Min(0f)] private float shakeDuration = 0.12f;
 
     private readonly List<Collider2D> overlaps = new List<Collider2D>(16);
+    private readonly List<GameObject> hiddenButtons = new List<GameObject>(2);
     private readonly HashSet<Villan> villansHitThisShot = new HashSet<Villan>();
     private readonly HashSet<VillageEnergy> energyHitThisShot = new HashSet<VillageEnergy>();
     private readonly HashSet<CustomerBlood> surprisedAtAim = new HashSet<CustomerBlood>();
@@ -119,6 +121,12 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
         DeliveryRuntime.Ensure();
         Active = this;
         inputSurface.raycastTarget = true;
+        foreach (var button in hideWhileSniping)
+        {
+            if (button == null || !button.activeSelf) continue;
+            hiddenButtons.Add(button);
+            button.SetActive(false);
+        }
         ShowSelector();
     }
 
@@ -176,6 +184,7 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
     {
         remainingShots--;
         nextShotAt = Time.timeAsDouble + 1.0 / Mathf.Max(0.1f, Settings(SelectedLevel).shotsPerSecond);
+        PlaySelectorShot();
         Physics2D.SyncTransforms();
         aimEffects.ShotArea.Overlap(shotFilter, overlaps);
         TryFire(overlaps);
@@ -201,7 +210,7 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
             if (body == null) continue;
             if (body.TryGetComponent(out Villan villan))
             {
-                if (villansHitThisShot.Add(villan)) hitTarget |= villan.TakeDamage(1);
+                if (villansHitThisShot.Add(villan)) hitTarget |= villan.TakeSniperHit();
                 continue;
             }
             if (body.TryGetComponent(out CustomerBlood customer) && customer.isActiveAndEnabled &&
@@ -222,7 +231,7 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
     private void LateUpdate()
     {
         if (Active != this) return;
-        PositionSelector();
+        UpdateSelectorView();
         // Process the queued shot after EventSystem so a new press always takes priority.
         if (remainingShots > 0 && Time.timeAsDouble >= nextShotAt) FireNext();
         float elapsed = (float)(Time.timeAsDouble - shakeStartedAt);
@@ -260,6 +269,9 @@ public sealed partial class Sniper : MonoBehaviour, IPointerDownHandler, IPointe
         {
             Active = null;
             lastReleaseFrame = Time.frameCount;
+            foreach (var button in hiddenButtons)
+                if (button != null) button.SetActive(true);
+            hiddenButtons.Clear();
         }
         RemoveHandle();
     }

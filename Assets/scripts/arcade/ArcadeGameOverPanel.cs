@@ -13,6 +13,7 @@ public sealed class ArcadeGameOverPanel : MonoBehaviour, IPointerDownHandler, IP
     [SerializeField] private BoxCollider2D oneLifeAddedButton;
     [SerializeField] private Transform energyPosition;
     [SerializeField] private Transform oxygenPosition;
+    [SerializeField] private Transform villagePosition;
     [SerializeField] private Transform currentScorePosition;
     [SerializeField] private Transform bestScorePosition;
 
@@ -31,6 +32,7 @@ public sealed class ArcadeGameOverPanel : MonoBehaviour, IPointerDownHandler, IP
     private int pressedPointer;
     private GameObject energyLabel;
     private GameObject oxygenLabel;
+    private GameObject villageLabel;
     private GameObject currentScoreLabel;
     private GameObject bestScoreLabel;
 
@@ -49,8 +51,9 @@ public sealed class ArcadeGameOverPanel : MonoBehaviour, IPointerDownHandler, IP
         sortingGroup.sortingLayerID = GetComponent<SpriteRenderer>().sortingLayerID;
         sortingGroup.sortingOrder = PanelSortingOrder;
 
-        energyLabel = CreateResultLabel(energyPosition, 0.047f);
-        oxygenLabel = CreateResultLabel(oxygenPosition, 0.047f);
+        energyLabel = CreateRewardLabel(energyPosition);
+        oxygenLabel = CreateRewardLabel(oxygenPosition);
+        villageLabel = CreateRewardLabel(villagePosition);
         currentScoreLabel = CreateResultLabel(currentScorePosition, 0.066f);
         bestScoreLabel = CreateResultLabel(bestScorePosition, 0.045f);
 
@@ -98,15 +101,31 @@ public sealed class ArcadeGameOverPanel : MonoBehaviour, IPointerDownHandler, IP
         transform.SetPositionAndRotation(center, viewCamera.transform.rotation);
     }
 
-    internal void ShowResult(int energy, int oxygen, int score, int bestScore)
+    internal void ShowResult(int energy, int oxygen, long villageScore, int score, int bestScore)
     {
-        DeliveryView.SetLabel(energyLabel, $"ENERGY\n{energy}");
-        DeliveryView.SetLabel(oxygenLabel, $"O2\n{oxygen}");
+        DeliveryView.SetLabel(energyLabel, $": {energy}");
+        DeliveryView.SetLabel(oxygenLabel, $": {oxygen}");
+        DeliveryView.SetLabel(villageLabel, $": {villageScore}");
         DeliveryView.SetLabel(currentScoreLabel, $"SCORE {score}");
         SetBestScore(bestScore);
     }
 
     internal void SetBestScore(int bestScore) => DeliveryView.SetLabel(bestScoreLabel, $"BEST {bestScore}");
+
+    private static GameObject CreateRewardLabel(Transform position)
+    {
+        GameObject label = CreateResultLabel(position, 0.047f);
+        if (label.TryGetComponent(out TextMesh mesh))
+        {
+            mesh.anchor = TextAnchor.MiddleLeft;
+            mesh.alignment = TextAlignment.Left;
+        }
+        else if (label.TryGetComponent(out TMPro.TMP_Text tmp))
+            tmp.horizontalAlignment = TMPro.HorizontalAlignmentOptions.Left;
+        else if (label.TryGetComponent(out UnityEngine.UI.Text ui))
+            ui.alignment = TextAnchor.MiddleLeft;
+        return label;
+    }
 
     private static GameObject CreateResultLabel(Transform position, float characterSize)
     {

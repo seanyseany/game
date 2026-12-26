@@ -38,7 +38,7 @@ public class Lift : MonoBehaviour, IColliderPointerTarget
     [SerializeField] private int price = 10;
     [SerializeField] private float platformMoveSpeed = 2f;
     [SerializeField] private float customerRideChance = 0.7f;
-    [SerializeField, Min(0), Tooltip("손님이 도르래 이용을 완료할 때 지급하는 마을 점수입니다.")]
+    [SerializeField, Min(0), Tooltip("일반 손님이 도르래 이용을 완료할 때 지급하는 마을 점수입니다. 뮤턴트는 제외합니다.")]
     private int villageScorePerRide = 1;
 
     [Header("Interaction")]
@@ -222,8 +222,13 @@ public class Lift : MonoBehaviour, IColliderPointerTarget
         customer.DetachFromCarrier(disembarkPoint);
         ReleasePlatform(platform);
 
-        VillageManagement.EnsureInstance().AddVillageScore(Mathf.Max(0, villageScorePerRide));
-        if (VillageTownHall.Instance != null) VillageTownHall.Instance.ShowCustomerSatisfaction(customer);
+        if (!customer.IsMutant)
+        {
+            int score = Mathf.Max(0, villageScorePerRide);
+            VillageManagement.EnsureInstance().AddVillageScore(score);
+            if (VillageTownHall.Instance != null) VillageTownHall.Instance.ShowCustomerSatisfaction(customer, score);
+        }
+
         onCompleted?.Invoke(true, destinationSide);
         TryCompletePendingRelocation();
     }
